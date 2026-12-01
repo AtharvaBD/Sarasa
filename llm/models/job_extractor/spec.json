@@ -1,0 +1,15 @@
+{
+  "config_section": "extractor",
+  "log_role": "extractor",
+  "one_per_email": false,
+  "base_model": "unsloth/Qwen2.5-7B-Instruct-bnb-4bit",
+  "template_from": "qwen2.5:7b-instruct",
+  "max_seq_length": 8192,
+  "epochs": 2,
+  "learning_rate": 0.0002,
+  "lora_rank": 16,
+  "grad_accumulation": 4,
+  "quantization": "q4_k_m",
+  "min_train": 80,
+  "min_test": 20
+}

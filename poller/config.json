@@ -5,7 +5,10 @@
     "browser_profile": "systemdata/browser_profile",
     "database": "data/jobs.db",
     "state": "data/poller_state.json",
-    "classifier_log": "data/classifier_log.jsonl"
+    "classifier_log": "data/classifier_log.jsonl",
+    "call_log": "data/llm_calls.jsonl",
+    "ollama_log": "data/ollama.log",
+    "training_dir": "data/training"
   },
   "gmail": {
     "scopes": ["https://www.googleapis.com/auth/gmail.readonly"],
@@ -33,7 +36,10 @@
     "base_url": "http://localhost:11434",
     "timeout_seconds": 120,
     "temperature": 0,
-    "think": false
+    "think": false,
+    "num_ctx": 12288,
+    "log_calls": true,
+    "start_timeout_seconds": 30
   },
   "classifier": {
     "model": "qwen2.5:7b-instruct",
@@ -81,6 +87,10 @@
     "junk_hosts": ["facebook.com", "twitter.com", "x.com", "instagram.com", "youtube.com",
                    "tiktok.com", "play.google.com", "apps.apple.com"],
     "junk_url_regex": "unsubscribe|opt-?out|manage (your )?(email|pref)|email[-_ ]?pref|privacy|/terms|terms of|log ?out|sign ?out|mailto:|tel:"
+  },
+  "training": {
+    "test_percent": 20,
+    "editor": "nano"
   },
   "db": {
     "journal_mode": "WAL",

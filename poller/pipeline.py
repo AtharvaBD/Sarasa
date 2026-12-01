@@ -1,11 +1,19 @@
 """The per-email chain the poller calls: classify -> extract (-> follow links) -> save."""
-from poller import classifier, extractor, progress
+from poller import classifier, extractor, llm_client, progress
 
 DRY_RUN = False   # set by the poller's --dry-run flag
 
 
 def handle(email):
     """Returns the label once the email is fully handled, or None to leave it unprocessed."""
+    llm_client.context["email_id"] = email.get("id")   # tags this email's model calls in the log
+    try:
+        return _handle(email)
+    finally:
+        llm_client.context.clear()
+
+
+def _handle(email):
     with progress.stage("classify"):
         result = classifier.classify(email)
     classifier.log_result(email, result)

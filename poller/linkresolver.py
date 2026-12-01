@@ -206,15 +206,21 @@ def _click_apply(ctx, page):
         return None
 
 
+def build_message(hint, title, text, links):
+    """The user message for a link pick. The trainer formats its examples with this too."""
+    listing = "\n".join(f"[{i}] {l['url'][:LLM_LINK_CHARS]}  (text: {l['text']})"
+                        for i, l in enumerate(links))
+    return (f"Job: {hint}\nPage title: {title}\n\n"
+            f"Page text:\n{text[:LLM_BODY_CHARS]}\n\nLinks:\n{listing}")
+
+
 def _llm_pick(snap, cands, hint):
     """Small model picks the best link. ModelUnavailable propagates on purpose."""
-    listing = "\n".join(f"[{i}] {c['url'][:LLM_LINK_CHARS]}  (text: {c['text']})"
-                        for i, c in enumerate(cands))
     messages = [
         {"role": "system", "content": PICK_PROMPT},
-        {"role": "user", "content": (f"Job: {hint}\nPage title: {snap['title']}\n\n"
-                                     f"Page text:\n{snap['text'][:LLM_BODY_CHARS]}\n\nLinks:\n{listing}")},
+        {"role": "user", "content": build_message(hint, snap["title"], snap["text"], cands)},
     ]
+    llm_client.raw_input = {"hint": hint, "title": snap["title"], "text": snap["text"], "links": cands}
     with progress.stage("pick link (AI)"):
         raw = llm_client.chat(MODEL, messages, PICK_SCHEMA)
     try:
@@ -222,7 +228,6 @@ def _llm_pick(snap, cands, hint):
     except (ValueError, KeyError, TypeError):
         return None
     return cands[idx]["url"] if isinstance(idx, int) and 0 <= idx < len(cands) else None
-
 
 def _find_next(ctx, page, snap, hint):
     apply_links = [l for l in snap["links"] if APPLY_RE.search(l["text"])]

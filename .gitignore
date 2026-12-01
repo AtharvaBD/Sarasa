@@ -223,4 +223,10 @@ __marimo__/
 /systemdata/
 /data/
 __pycache__/
+*.pycsystemdata/
+data/
+__pycache__/
 *.pyc
+systemdata/
+/pytorch-build-blackwell-sm120/
+unsloth_compiled_cache/

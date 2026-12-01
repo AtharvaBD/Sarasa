@@ -19,6 +19,8 @@ LOG_MAX_URLS = C["log_max_urls"]
 LOG_FILE = config.path("classifier_log")
 
 SYSTEM_PROMPT = llm_client.prompt("classifier")
+INPUT_KEYS = ("from_name", "from_addr", "subject", "received_at", "body_text", "urls")
+
 
 # "reason" comes first on purpose: the model justifies itself before committing to a label.
 SCHEMA = {
@@ -66,6 +68,7 @@ def classify(email):
     ]
     result, last_err = None, None
     for _ in range(ATTEMPTS):
+        llm_client.raw_input = {k: email[k] for k in INPUT_KEYS if k in email}
         raw = llm_client.chat(MODEL, messages, SCHEMA)   # ModelUnavailable propagates on purpose
         try:
             result = _parse(raw)

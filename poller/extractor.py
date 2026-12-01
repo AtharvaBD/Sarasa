@@ -127,6 +127,7 @@ def _ask(kind, meta, text, links, hint=""):
     messages = [{"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": _message(kind, meta, text, links, hint)}]
     for _ in range(ATTEMPTS):
+        llm_client.raw_input = {"kind": kind, "meta": meta, "text": text, "links": links, "hint": hint}
         raw = llm_client.chat(MODEL, messages, SCHEMA)
         try:
             jobs = llm_client.parse_json(raw)["jobs"]
