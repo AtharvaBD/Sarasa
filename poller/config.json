@@ -1,0 +1,90 @@
+{
+  "paths": {
+    "credentials": "systemdata/credentials.json",
+    "token": "systemdata/token.json",
+    "browser_profile": "systemdata/browser_profile",
+    "database": "data/jobs.db",
+    "state": "data/poller_state.json",
+    "classifier_log": "data/classifier_log.jsonl"
+  },
+  "gmail": {
+    "scopes": ["https://www.googleapis.com/auth/gmail.readonly"],
+    "inbox_query": "in:inbox",
+    "skip_labels": ["CATEGORY_SOCIAL", "CATEGORY_FORUMS"],
+    "max_body_chars": 20000,
+    "page_size": 100,
+    "fetch_delay_seconds": 1.0,
+    "max_retries": 4,
+    "backoff_seconds": 15,
+    "url_regex": "https?://[^\\s<>\"')\\]]+",
+    "trailing_punct": ".,;",
+    "link_text_chars": 120,
+    "history_label": "INBOX",
+    "history_types": ["messageAdded"],
+    "fallback_days": 3,
+    "skip_classification": "not_job"
+  },
+  "poller": {
+    "interval_seconds": 120,
+    "backfill_days": 14
+  },
+  "model": {
+    "backend": "ollama",
+    "base_url": "http://localhost:11434",
+    "timeout_seconds": 120,
+    "temperature": 0,
+    "think": false
+  },
+  "classifier": {
+    "model": "qwen2.5:7b-instruct",
+    "min_confidence": 0.6,
+    "input_body_chars": 1500,
+    "attempts": 2,
+    "labels": ["job_posting", "application_status", "not_job"],
+    "log_max_urls": 20
+  },
+  "extractor": {
+    "model": "qwen2.5:7b-instruct",
+    "body_chars": 8000,
+    "attempts": 2,
+    "max_links": 40,
+    "max_resolver_hops": 2,
+    "link_url_chars": 150,
+    "link_text_chars": 60,
+    "max_list_items": 10,
+    "resolve_links": true,
+    "extract_labels": ["job_posting", "unsure"],
+    "platform_names": ["handshake", "linkedin", "indeed", "workday", "greenhouse",
+                       "lever", "wayup", "glassdoor", "ziprecruiter", "simplify"]
+  },
+  "resolver": {
+    "model": "qwen2.5:7b-instruct",
+    "headless": true,
+    "timeout_ms": 30000,
+    "networkidle_timeout_ms": 5000,
+    "popup_timeout_ms": 5000,
+    "page_delay_seconds": 1.0,
+    "min_page_chars": 400,
+    "page_text_chars": 12000,
+    "max_page_links": 40,
+    "max_candidates": 30,
+    "candidate_text_chars": 80,
+    "llm_link_chars": 150,
+    "llm_body_chars": 2000,
+    "login_url": "https://app.joinhandshake.com/login",
+    "user_agent": "",
+    "blocked_resource_types": ["image", "media", "font"],
+    "apply_regex": "\\bapply\\b|\\bview (job|posting|details)\\b|\\bjob (details|posting)\\b",
+    "click_apply_buttons": true,
+    "apply_button_regex": "apply (externally|on (the )?(company|employer)\\S* (site|website)|on employer)",
+    "login_url_regex": "/(log[-_]?in|sign[-_]?in|sso|oauth)(/|$)",
+    "junk_hosts": ["facebook.com", "twitter.com", "x.com", "instagram.com", "youtube.com",
+                   "tiktok.com", "play.google.com", "apps.apple.com"],
+    "junk_url_regex": "unsubscribe|opt-?out|manage (your )?(email|pref)|email[-_ ]?pref|privacy|/terms|terms of|log ?out|sign ?out|mailto:|tel:"
+  },
+  "db": {
+    "journal_mode": "WAL",
+    "tracking_params": ["utm_source", "utm_medium", "utm_campaign", "utm_term",
+                        "utm_content", "gclid", "fbclid", "mc_cid", "mc_eid", "trk", "src"]
+  }
+}
