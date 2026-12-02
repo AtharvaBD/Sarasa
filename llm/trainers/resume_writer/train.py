@@ -38,11 +38,12 @@ def _bullets(resume):
 
 
 def score(pred, answer):
-    """Overlap with your labeled resume: 40% skills, 60% bullet wording."""
+    """Overlap with your labeled resume: 30% summary, 20% skills, 50% bullet wording."""
     p = pred.get("resume") if isinstance(pred.get("resume"), dict) else {}
     g = answer.get("resume") if isinstance(answer.get("resume"), dict) else {}
-    return 0.4 * _overlap(_skills(p), _skills(g)) + 0.6 * _overlap(_words(_bullets(p)), _words(_bullets(g)))
-
+    return (0.3 * _overlap(_words(str(p.get("summary") or "")), _words(str(g.get("summary") or "")))
+            + 0.2 * _overlap(_skills(p), _skills(g))
+            + 0.5 * _overlap(_words(_bullets(p)), _words(_bullets(g))))
 
 def guard(pred, answer):
     """1.0 if the model made up no employer, school, project or skill (checked against your

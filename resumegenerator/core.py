@@ -70,7 +70,7 @@ def wants_cover_letter(job):
 
 def model_profile(profile):
     """Only the parts the model tailors (plus your interests, used for the summary). Keeps the input short."""
-    return {k: profile[k] for k in ("summary", "interests", "skills", "experience", "projects") if k in profile}
+    return {k: profile[k] for k in ("interests", "skills", "experience", "projects") if k in profile}
 
 
 def build_input(job, profile, s):
@@ -152,6 +152,22 @@ def _dup(bullet, existing):
     w = _roots(bullet)
     return any(len(w & _roots(e)) / max(1, len(w)) >= 0.7 for e in existing)
 
+_PAST = {"led", "built", "ran", "wrote", "drove", "made", "won", "took", "taught", "cut"}
+
+
+def _past_tense(bullet):
+    m = re.match(r"[A-Za-z]+", bullet.strip())
+    w = m.group(0).lower() if m else ""
+    return w in _PAST or (w.endswith("ed") and len(w) > 3)
+
+
+def _tense_flip(bullet, entry):
+    """True if the model turned an ongoing profile bullet ('Leading ...') into past tense ('Led ...').
+    Only fires on 'Present' roles whose own profile bullets are not past tense, so honest
+    past-tense accomplishments inside an ongoing role (like 'Formulated ...') are left alone."""
+    ongoing = "present" in str(entry.get("dates", "")).lower()
+    return ongoing and _past_tense(bullet) and not any(_past_tense(b) for b in _bullets(entry))
+
 
 def _supported(bullet, entry):
     """True if the bullet mostly reuses words from the profile entry it belongs to. A bullet that says
@@ -182,6 +198,8 @@ def guard(profile, out):
                 texts.append(b)
                 if not _supported(b, found):
                     problems.append(f"bullet: '{b[:60]}...' says something your profile does not (left out of the PDF)")
+                if _tense_flip(b, found):
+                    problems.append(f"tense: '{b[:40]}...' is past tense but the role is ongoing")                
     haystack = _norm(json.dumps(profile))
     for _, items in _skills(resume):
         for skill in items:
@@ -211,7 +229,8 @@ def assemble(profile, out, job=None):
             found = _match(item.get(key, ""), profile.get(section, []), key) if isinstance(item, dict) else None
             if not found:
                 continue
-            good = [b for b in _bullets(item) if _supported(b, found)] or _bullets(found)
+            good = [b for b in _bullets(item) if _supported(b, found) and not _tense_flip(b, found)] \
+                   or _bullets(found)            
             good.sort(key=lambda b: -_score(b, terms))
             result.append({**found, "bullets": good})
         result.sort(key=lambda e: -_score(" ".join([e.get(key, ""), e.get("title", "")] + e["bullets"]), terms))
