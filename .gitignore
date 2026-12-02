@@ -230,3 +230,6 @@ __pycache__/
 systemdata/
 /pytorch-build-blackwell-sm120/
 /unsloth_compiled_cache/
+/website/node_modules/
+website/package-lock.json
+/output_resume/
