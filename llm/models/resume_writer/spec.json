@@ -1,0 +1,15 @@
+{
+  "log_role": "resume_writer",
+  "config_section": "resume_writer",
+  "one_per_email": true,
+  "base_model": "unsloth/Qwen3-8B",
+  "template_from": "qwen3:8b",
+  "max_seq_length": 4096,
+  "lora_rank": 16,
+  "grad_accumulation": 8,
+  "epochs": 2,
+  "learning_rate": 0.0002,
+  "quantization": "q4_k_m",
+  "min_train": 40,
+  "min_test": 10
+}

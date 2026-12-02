@@ -1,0 +1,8 @@
+{
+  "name": "sarasa-website",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Shows the sarasa job database, the current pipeline step, and generates resumes",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "express": "^4.19.2" }
+}

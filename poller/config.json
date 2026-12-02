@@ -37,7 +37,7 @@
     "timeout_seconds": 120,
     "temperature": 0,
     "think": false,
-    "num_ctx": 12288,
+    "num_ctx": 8192,
     "log_calls": true,
     "start_timeout_seconds": 30
   },
@@ -96,5 +96,10 @@
     "journal_mode": "WAL",
     "tracking_params": ["utm_source", "utm_medium", "utm_campaign", "utm_term",
                         "utm_content", "gclid", "fbclid", "mc_cid", "mc_eid", "trk", "src"]
+  },
+  "resume_writer": {
+    "model": "qwen3:8b",
+    "min_chars": 400,
+    "max_job_chars": 4000
   }
 }
