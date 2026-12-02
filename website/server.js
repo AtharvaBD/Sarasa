@@ -10,7 +10,8 @@ const RESUMES = path.join(DATA, "resumes");
 const OUTPUT = path.join(ROOT, "output_resume");
 const PYTHON = process.env.PYTHON || "python";
 const PORT = process.env.PORT || 3000;
-const NEEDED = { email_classifier: 120, job_extractor: 100, link_resolver: 60, resume_writer: 50 }; // train + test minimums
+const NEEDED = { email_classifier: 120, job_extractor: 100, link_resolver: 60, resume_writer: 30 }; // train + test minimums
+const ALLOWED_ORIGINS = new Set([`http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`]);
 const safe = (id) => String(id).replace(/[^\w.-]/g, "_");
 const running = new Map(); // job id (or "_all") -> { state, message }
 
@@ -42,6 +43,16 @@ function launch(key, args) {
 }
 
 const app = express();
+
+// Block cross-site POSTs: a page on another site must not be able to start resume runs.
+app.use((req, res, next) => {
+  if (req.method === "POST") {
+    const origin = req.get("origin");
+    if (!origin || !ALLOWED_ORIGINS.has(origin)) return res.status(403).json({ error: "Forbidden origin" });
+  }
+  next();
+});
+
 app.use(express.static(path.join(__dirname, "public")));
 
 app.get("/api/jobs", async (req, res) => {

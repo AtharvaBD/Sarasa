@@ -45,6 +45,7 @@ def score(pred, answer):
             + 0.2 * _overlap(_skills(p), _skills(g))
             + 0.5 * _overlap(_words(_bullets(p)), _words(_bullets(g))))
 
+
 def guard(pred, answer):
     """1.0 if the model made up no employer, school, project or skill (checked against your
     profile), else 0.0. None if there is no profile to check against. A new model can't switch
