@@ -26,9 +26,10 @@ button:disabled{opacity:.5;cursor:default}
 #steps li.now b::after{content:" (you are here)";font-weight:400;color:var(--accent);font-size:13px}
 
 .bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
-.bar input[type=search]{flex:1;min-width:180px;font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)}
+.bar input[type=search],.bar input[type=url]{flex:1;min-width:180px;font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)}
 .bar label{color:var(--mute);font-size:14px}
 #count{color:var(--mute);font-size:14px;margin-left:auto}
+#addmsg{color:var(--mute);font-size:14px;margin:-4px 0 14px;min-height:21px}
 .wrap{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px}
 table{width:100%;border-collapse:collapse}
 th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
@@ -59,6 +60,11 @@ pre{white-space:pre-wrap;font:inherit;margin:6px 0}
 <main>
   <h1>Sarasa</h1>
   <ol id="steps"></ol>
+  <div class="bar">
+    <input id="link" type="url" placeholder="Found a job yourself? Paste its link here" aria-label="Job posting link">
+    <button id="add" class="primary">Add job from link</button>
+  </div>
+  <div id="addmsg" role="status"></div>
   <div class="bar">
     <input id="q" type="search" placeholder="Search company or title" aria-label="Search jobs">
     <label><input id="only" type="checkbox"> Only jobs ready for a resume</label>
@@ -188,6 +194,29 @@ async function refreshPanel() {
   p.replaceChildren(...head, ...body);
 }
 
+async function addLink() {
+  const url = $("#link").value.trim();
+  if (!url) return;
+  const out = $("#addmsg");
+  $("#add").disabled = true;
+  out.textContent = "Reading the page and checking if it is a job…";
+  try {
+    const r = await api("/api/add-link", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) });
+    if (r.ok) {
+      out.textContent = `Added: ${r.job.company} - ${r.job.title}` + (r.ready ? "" : " (thin: the page had little detail, so a resume may be weak)");
+      $("#link").value = "";
+    } else {
+      out.textContent = "Not added: " + r.reason;
+    }
+  } catch (e) {
+    out.textContent = "Failed: " + e.message;
+  }
+  $("#add").disabled = false;
+  loadJobs(); loadStatus();
+}
+
+$("#add").addEventListener("click", addLink);
+$("#link").addEventListener("keydown", (e) => { if (e.key === "Enter") addLink(); });
 $("#q").addEventListener("input", renderJobs);
 $("#only").addEventListener("change", renderJobs);
 $("#all").addEventListener("click", async () => {

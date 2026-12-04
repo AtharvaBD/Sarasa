@@ -8,6 +8,7 @@ const ROOT = path.resolve(__dirname, "..");
 const DATA = path.join(ROOT, "data");
 const RESUMES = path.join(DATA, "resumes");
 const OUTPUT = path.join(ROOT, "output_resume");
+const ADDLINK = path.join(__dirname, "addlink.py"); 
 const PYTHON = process.env.PYTHON || "python";
 const PORT = process.env.PORT || 3000;
 const NEEDED = { email_classifier: 120, job_extractor: 100, link_resolver: 60, resume_writer: 30 }; // train + test minimums
@@ -116,6 +117,18 @@ app.post("/api/generate-all", (req, res) => {
   if (state && state.state === "running") return res.status(409).json({ error: "Already running" });
   launch("_all", ["--auto"]);
   res.status(202).json({ started: "all" });
+});
+
+// Add one job by link: the Python side fetches the page, asks the model if it is a job, and saves it.
+app.post("/api/add-link", express.json(), async (req, res) => {
+  const url = String((req.body || {}).url || "").trim();
+  if (!/^https?:\/\/\S+$/i.test(url)) return res.status(400).json({ error: "Enter a full link starting with http:// or https://" });
+  try {
+    const out = await python([ADDLINK, url]);
+    const last = out.trim().split("\n").filter(Boolean).pop() || "{}";
+    cache.at = 0;                                  // so the new job shows up right away
+    res.json(JSON.parse(last));
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 app.listen(PORT, "127.0.0.1", () => console.log(`sarasa website: http://localhost:${PORT}`));

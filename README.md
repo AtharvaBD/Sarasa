@@ -4,6 +4,9 @@ Reads your Gmail, finds job opportunities with local LLMs (Ollama), follows link
 real job description, and saves each job to a SQLite database. You can label the models'
 guesses and fine-tune a separate model for each job. Gmail access is read-only.
 
+A second tool, `resumegenerator`, turns each saved job into a tailored one-page resume PDF
+from your own master profile, and writes a cover letter when the posting asks for one.
+
 ## How it works
 
 ```
@@ -20,6 +23,10 @@ Gmail -> poller (one email at a time)
 
 Training:  poller logs model calls -> live trainer (you label) -> LoRA training
            -> compare on test set -> switch only if the new model wins
+
+Resumes:   jobs table -> validity check -> resume_writer model (JSON answer)
+           -> guard (warnings) -> assemble (profile facts only) -> fill the page
+           -> resume PDF (+ cover letter PDF) and .json / .md for the website
 ```
 
 ## Layout
@@ -43,12 +50,23 @@ llm/
   models/<role>/    spec.json: base model and training settings
   trainers/common/  data, labeling loop, training, export, switching
   trainers/<role>/  live.py (labeling) and train.py (model input, scoring)
+resumegenerator/
+  generator.py      entry point: picks jobs, generates, prints progress
+  core.py           model input, model call, checks, assembling, saving files
+  jobs.py           reads jobs through poller.jobdb, decides which deserve a resume
+  pdf.py            draws the one-page resume and the cover letter (reportlab)
+  prompts/          resume_writer.txt
 debug/              offline checks
-data/               database, logs, training data, adapters (gitignored)
-systemdata/         credentials, token, browser profile (gitignored)
+data/               database, logs, training data, adapters, resumes (gitignored)
+systemdata/         credentials, token, browser profile, profile.json (gitignored)
+output_resume/      finished resume and cover letter PDFs (gitignore this too)
 ```
 
-The roles are `email_classifier`, `job_extractor` and `link_resolver`.
+The roles are `email_classifier`, `job_extractor`, `link_resolver` and `resume_writer`.
+The first three work on emails. `resume_writer` works on jobs already in the database and has
+its own entry point (see "Making resumes"). Its trainer files live in
+`llm/trainers/resume_writer/` and build the model input with `core.messages`, so generating,
+labeling and training all see the same prompt.
 
 ## Setup
 
@@ -104,11 +122,106 @@ python -m poller.gmailpoller                              # keep polling (every 
 
 `ollama ps` during a run should show `100% GPU`. If it doesn't, lower `num_ctx`.
 
+## Making resumes
+
+`resumegenerator` reads the jobs the poller saved and writes one resume per job. It never
+talks to Gmail, so it can run any time Ollama is up.
+
+### Setup
+1. Create `systemdata/profile.json` from your resume. This is the only source of facts the
+   model may use:
+
+   ```json
+   {
+     "name": "Your Name",
+     "contact": {"email": "you@example.com", "phone": "...", "site": "..."},
+     "interests": ["..."],
+     "skills": [{"category": "Languages", "items": ["Python", "C"]}],
+     "education": [{"school": "University", "lines": ["B.S. in ..., 2027", "GPA ..."]}],
+     "experience": [{"company": "Lab or employer", "title": "Role", "dates": "Jan 2025 - Present",
+                     "bullets": ["Built ...", "Analyzed ..."]}],
+     "projects": [{"name": "Project", "bullets": ["Built ..."]}],
+     "certifications": ["..."],
+     "awards": ["..."]
+   }
+   ```
+
+   `contact` values are joined with ` | ` into the header line. Education, certifications and
+   awards are copied as they are. The model only tailors the summary, skills, experience and
+   projects. If a role's `dates` end in "Present", its bullets stay in present tense.
+2. Add a `resume_writer` section to `poller/config.json` (the generator exits with a message
+   if `model` is missing):
+
+   ```json
+   "resume_writer": {"model": "<ollama model name>", "min_chars": 400, "max_job_chars": 6000}
+   ```
+3. Install the PDF library: `pip install reportlab`.
+4. Make sure Ollama is up: `python -m llm.setup`.
+
+### Running
+
+```bash
+python -m resumegenerator.generator --auto --limit 5   # every valid job without a resume yet
+python -m resumegenerator.generator --job 42           # one job, skips the validity check
+python -m resumegenerator.generator --job 42 --dry-run # print the resume, save nothing
+```
+
+Use exactly one of `--auto` or `--job`.
+
+| Flag | Effect |
+|---|---|
+| `--auto` | go through all jobs that pass the validity check and have no `data/resumes/<id>.json` yet |
+| `--job ID` | generate for this job id, even if it would fail the check |
+| `--limit N` | with `--auto`: at most N jobs |
+| `--force` | with `--auto`: redo jobs that already have a resume |
+| `--dry-run` | print the resume as markdown; saves no files and logs no model call |
+
+A job passes the validity check when it has a real company (not Handshake, LinkedIn, Indeed,
+Glassdoor or ZipRecruiter) and a title, at least two of description / responsibilities /
+requirements-or-skills, and at least `min_chars` characters of text between them.
+`python -m resumegenerator.jobs` prints every job as JSON with `_eligible` and `_reason`
+fields (the website uses this).
+
+If Ollama is unavailable the run stops with a hint. A job whose input is too long or whose
+answer is unusable is reported as failed and the run moves on. The exit code is 1 only when
+`--job` was used and it failed.
+
+### What you get
+- `output_resume/<id>_<company>_<title>.pdf`: the one-page resume. A rerun replaces the old files.
+- `output_resume/<id>_<company>_<title>_cover_letter.pdf`: only when the posting mentions a
+  cover letter.
+- `data/resumes/<id>.json` and `.md`: the same resume as data and markdown, plus the model name,
+  time, warnings and `suggestions` (skills or projects the job wants that your profile lacks,
+  and strengths worth highlighting). Suggestions are never put on the resume.
+
+### How it stays truthful
+The model answers in JSON and its answer is checked before anything is drawn:
+
+- `guard` warns about employers or projects not in the profile, bullets that say something the
+  profile entry does not, skills not in the profile, numbers not in the profile, and ongoing
+  roles turned into past tense. Warnings are printed and saved in the JSON.
+- `assemble` builds the final resume from your profile. Headings, titles and dates always come
+  from the profile. Unknown entries, unsupported bullets and unknown skills are dropped (an
+  entry with no supported bullets falls back to its profile bullets).
+- Entries, bullets and skills are ordered by how many word stems they share with the posting.
+  Skill categories that match nothing are dropped as long as at least two remain.
+- `fill_page` then adds back profile entries and bullets the model left out, as long as the
+  resume still fits on one page.
+- `pdf.py` uses Arial (or Liberation Sans, or Helvetica if neither is installed) in the same
+  layout as a normal resume, and shrinks the text down to 85% to stay on one page.
+
+### Model calls and training
+Each generation is appended to `data/llm_calls.jsonl` with `role: resume_writer` and
+`email_id: job-<id>`, in the same format as the poller's calls, so the labeling tool can pick
+them up. The system prompt is `resumegenerator/prompts/resume_writer.txt`; `/no_think` is added
+to it, which is Qwen3's switch for skipping its reasoning step.
+
 ## Training
 
 ### 1. Collect
 Run the poller. Each model call made for an email is logged with its raw input.
-Calls logged without a raw input are ignored.
+Calls logged without a raw input are ignored. Resume generations are logged too
+(see "Making resumes").
 
 ### 2. Label
 ```bash
@@ -243,10 +356,12 @@ Settings live in `poller/config.json`; training settings per role are in its `sp
 | `classifier` | model, confidence threshold, input size |
 | `extractor` | model, size limits, hop limit |
 | `resolver` | model, browser timeouts, link filters |
+| `resume_writer` | model, `min_chars` (400), `max_job_chars` (6000) |
 | `training` | test set percentage, editor |
 | `db` | journal mode, tracking parameters |
 
-All three roles start on `qwen2.5:7b-instruct`.
+The three email roles start on `qwen2.5:7b-instruct`. `resume_writer` uses whatever model its
+own section names.
 
 ## Privacy
 
@@ -254,6 +369,9 @@ Keep `data/` and `systemdata/` gitignored. The logs and `data/training/` contain
 text, and trained adapters can memorize it. Trained models are also copied into Ollama's
 own model store. The browser profile contains your signed-in sessions. Export CSVs
 into `data/`.
+
+`systemdata/profile.json`, `data/resumes/` and `output_resume/` hold your personal details and
+tailored resumes, so keep all three out of git as well.
 
 ## Testing
 
