@@ -1,9 +1,10 @@
 # sarasa
 
 Reads your Gmail, finds job opportunities with local LLMs (Ollama), follows links to the
-real job description, and saves each job to a SQLite database. Each saved job gets a 1-5 fit
-rank against your profile. You can label the models' guesses and fine-tune a separate model
-for each job. Gmail access is read-only.
+real job description, and saves each job to a SQLite database. A scraper also looks for
+internships and co-ops at companies you choose. Each saved job gets a 1-5 fit rank against
+your profile. You can label the models' guesses and fine-tune a separate model for each job.
+Gmail access is read-only.
 
 A second tool, `resumegenerator`, turns each saved job into a tailored one-page resume PDF
 from your own master profile, and writes a cover letter when the posting asks for one. The
@@ -25,6 +26,10 @@ Gmail -> poller (one email at a time)
                                                                             |
                                                                             v
                                                      ranker -> 1-5 rank saved with the job
+
+Scraper:   companies.json -> list postings (Greenhouse / Workday / browser) -> title filter
+           (intern, co-op) -> skip links already saved -> description -> extractor -> save
+           -> ranker
 
 Training:  poller logs model calls -> live trainer (you label) -> LoRA training
            -> compare on test set -> switch only if the new model wins
@@ -52,6 +57,16 @@ poller/
   jobdb.py          SQLite storage and small CLI
   progress.py       progress bar, stage timings, ETA
   prompts/          classifier.txt, extractor.txt, link_picker.txt
+scraper/
+  run.py            entry point: lists postings, skips known ones, saves the rest
+  companies.json    the companies to watch and the title filter
+  settings.py       loads companies.json
+  filters.py        keeps internship / co-op titles, drops excluded ones
+  greenhouse.py     Greenhouse boards (public JSON API)
+  workday.py        Workday career sites (public JSON endpoint)
+  pagelinks.py      other sites: opens a search results page and collects job links
+  ingest.py         one posting -> extractor -> save
+  text.py           HTML to plain text
 llm/
   setup.py          starts Ollama and downloads the configured models
   models/<role>/    spec.json: base model and training settings
@@ -77,7 +92,8 @@ The first three work on emails. `resume_writer` works on jobs already in the dat
 its own entry point (see "Making resumes"). Its trainer files live in
 `llm/trainers/resume_writer/` and build the model input with `core.messages`, so generating,
 labeling and training all see the same prompt. The ranker is not a trained role: it uses a
-small embedding model and has nothing to label or train (see "Ranking jobs").
+small embedding model and has nothing to label or train (see "Ranking jobs"). The scraper
+reuses the job extractor and adds no new model.
 
 ## Setup
 
@@ -164,6 +180,58 @@ python website/addlink.py "https://apply.workable.com/company/j/JOB_ID"
 
 The command prints one JSON line indicating success or failure.
 
+## Scraping internships and co-ops
+
+`scraper/` finds postings at the companies listed in `scraper/companies.json` and saves the ones
+whose title says intern, internship or co-op. It never touches Gmail and needs only Ollama.
+
+```bash
+python -m scraper.run --dry-run             # list what is new, save nothing (no models run)
+python -m scraper.run --limit 5             # save at most 5 new postings, then rank them
+python -m scraper.run --company spacex      # one company; also runs it if it is disabled
+```
+
+| Flag | Effect |
+|---|---|
+| `--dry-run` | list the new postings and stop; saves and ranks nothing, runs no model |
+| `--limit N` | save at most N new postings |
+| `--company TEXT` | only companies whose name contains TEXT (runs disabled ones too) |
+
+How it works:
+1. Each company is read through its source type (below), and titles are checked against the
+   `include` and `exclude` patterns in `companies.json`.
+2. Postings whose link is already in the database are skipped before any model runs.
+3. For each new posting the description is fetched, the job extractor pulls the fields, the
+   company name from `companies.json` replaces the model's guess, and the job is saved with
+   `source` set to `scraper:<source type>`.
+4. New jobs are ranked at the end of the run.
+
+Scraped postings skip the email classifier: they come from career sites, so they are already
+known to be jobs. A job also saved earlier from an email under a different link can be saved
+twice, because duplicates are matched on company, title and link.
+
+### Source types
+
+| `source` | Used for | Needs in `companies.json` |
+|---|---|---|
+| `greenhouse` | companies on Greenhouse (public JSON API) | `token`, the board name in `boards.greenhouse.io/<token>` |
+| `workday` | companies on Workday (public JSON endpoint) | `host`, `tenant`, `site` (first path segment of any job link on that site); optional `searches` (default `intern`, `co-op`) |
+| `pagelinks` | sites with no public API | `search_urls` (the URL of your own search results page after searching "intern") and `link_regex` (a piece every job link contains) |
+
+`pagelinks` opens each search URL in a browser and reads only the first page of results.
+
+### Companies
+
+Greenhouse (`SpaceX`, `Neuralink`) is enabled. Every other entry starts with `"enabled": false`
+and a `note` saying what is missing. To turn one on: search "intern" on the company's site in
+your browser, copy the results page URL into `search_urls`, set `"enabled": true`, and run
+`python -m scraper.run --company <name> --dry-run` to check that links are found. If a dry run
+finds nothing, `link_regex` is the first thing to check. Eli Lilly also needs its Workday
+`site` filled in.
+
+The title filter is in the same file: `include` and `exclude` are regular expressions matched
+against the posting title, case-insensitive.
+
 ## Ranking jobs
 
 `poller/ranker.py` gives every saved job a 1-5 fit rank (5 is best). It uses embeddings: a
@@ -194,9 +262,9 @@ How the score is built:
 - `job_rank`, `rank_score`, `rank_reason` and `ranked_at` are saved in the db. The reason names
   the closest profile entries and the matched interest.
 
-The poller and `addlink.py` rank new jobs right after saving them. If ranking fails (for example
-Ollama is down), the email or link still counts as handled and `python -m poller.ranker` picks
-the job up later.
+The poller, `addlink.py` and the scraper rank new jobs right after saving them. If ranking
+fails (for example Ollama is down), the job is still saved and `python -m poller.ranker` picks
+it up later.
 
 ## Making resumes
 
@@ -425,12 +493,13 @@ database on the next run. To have the model fill it in, also add it to `TEXT_FIE
 `LIST_FIELDS` in `extractor.py` (list fields also go in `LIST_FIELDS` in `jobdb.py`) and
 describe it in `prompts/extractor.txt`.
 
-Two groups of columns are not filled by the extractor:
+Some columns are not filled by the extractor:
 
 | Columns | Filled by | Meaning |
 |---|---|---|
 | `job_rank`, `rank_score`, `rank_reason`, `ranked_at` | `poller/ranker.py` | 1-5 fit rank (5 is best), the raw score, a short reason, when it was ranked. `NULL` means not ranked yet |
 | `resume_path`, `cover_letter_path`, `resume_generated_at` | `resumegenerator` | where the generated PDFs are, relative to the project root, and when |
+| `source` | the scraper | `scraper:<source type>` for scraped jobs. Jobs from email and `addlink.py` leave it empty |
 
 Helpers in `jobdb.py`:
 
@@ -458,6 +527,7 @@ has been generated.
 ## Configuration
 
 Settings live in `poller/config.json`; training settings per role are in its `spec.json`.
+The scraper's companies and title filter are in `scraper/companies.json`.
 
 | Section | Controls |
 |---|---|
@@ -488,16 +558,21 @@ tailored resumes, so keep all three out of git as well.
 ## Testing
 
 ```bash
-python debug/run.py                     # offline, no Gmail, Ollama or GPU needed
-python -m poller.classifier --selftest  # needs Ollama
-python -m poller.extractor --selftest   # needs Ollama
-python -m poller.ranker --scores        # needs Ollama; prints scores, saves nothing
+python debug/run.py                           # offline, no Gmail, Ollama or GPU needed
+python -m poller.classifier --selftest        # needs Ollama
+python -m poller.extractor --selftest         # needs Ollama
+python -m poller.ranker --scores              # needs Ollama; prints scores, saves nothing
+python -m scraper.run --company spacex --dry-run   # needs internet only; saves nothing
 ```
 
 ## Not done yet
 - First GPU training and export run
 - Ranker threshold calibration on real jobs
-- Job scraper for internships and co-ops
+- Scraper: only the Greenhouse companies (SpaceX, Neuralink) are set up. The other companies
+  need a verified `search_urls` entry (Eli Lilly also needs its Workday `site`), and
+  "Precision Agriculture" still needs a specific company. The Workday and `pagelinks` sources
+  have not been run against live sites yet, and `pagelinks` reads only the first page of results
+- `addlink.py` and the poller do not fill the `source` column yet
 - Storing the full/partial flag, and a command to re-extract partial jobs
 - `reset.py`, background service, dashboard
 - Optional: a small encoder for the classifier

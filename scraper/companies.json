@@ -1,0 +1,37 @@
+{
+  "filters": {
+    "include": ["\\bintern(ship)?s?\\b", "\\bco-?op\\b"],
+    "exclude": ["\\bph\\.?d\\b", "\\bpostdoc", "\\bmba\\b"]
+  },
+  "companies": [
+    {"name": "SpaceX", "source": "greenhouse", "token": "spacex"},
+    {"name": "Neuralink", "source": "greenhouse", "token": "neuralink"},
+    {"name": "Eli Lilly", "source": "workday", "host": "lilly.wd5.myworkdayjobs.com", "tenant": "lilly",
+     "site": "FILL_IN_SITE_NAME", "enabled": false,
+     "note": "open any Lilly job's apply link; the first path segment after the host is the site name"},
+    {"name": "Boeing", "source": "pagelinks", "enabled": false, "link_regex": "/job/",
+     "search_urls": ["https://jobs.boeing.com/search-jobs?k=intern"],
+     "note": "check this search URL in your browser, then enable"},
+    {"name": "John Deere", "source": "pagelinks", "enabled": false, "link_regex": "/job/",
+     "search_urls": ["https://jobs.deere.com/search/?q=intern"],
+     "note": "check this search URL in your browser, then enable"},
+    {"name": "Abbott", "source": "pagelinks", "enabled": false, "link_regex": "/job/",
+     "search_urls": [],
+     "note": "search 'intern' on Abbott's job site and paste the results page URL"},
+    {"name": "Siemens", "source": "pagelinks", "enabled": false, "link_regex": "/JobDetail/",
+     "search_urls": [],
+     "note": "search 'intern' on jobs.siemens.com and paste the results page URL"},
+    {"name": "Siemens Healthineers", "source": "pagelinks", "enabled": false, "link_regex": "/job",
+     "search_urls": [],
+     "note": "search 'intern' on their career portal and paste the results page URL"},
+    {"name": "IBM", "source": "pagelinks", "enabled": false, "link_regex": "/job",
+     "search_urls": [],
+     "note": "paste an IBM careers search URL; the page may not list jobs in a way this can read"},
+    {"name": "AbbVie", "source": "pagelinks", "enabled": false, "link_regex": "/job",
+     "search_urls": [],
+     "note": "search 'intern' on AbbVie's careers site and paste the results page URL"},
+    {"name": "Asahi Kasei", "source": "pagelinks", "enabled": false, "link_regex": "/job",
+     "search_urls": [],
+     "note": "paste the results page URL of the Asahi Kasei US careers site you use"}
+  ]
+}

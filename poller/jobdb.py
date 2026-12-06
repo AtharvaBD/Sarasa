@@ -44,6 +44,7 @@ COLUMNS = {
     "source_email_id":      "TEXT",
     "first_seen":           "TEXT",   # when we saw the posting (UTC ISO)
     "applied_at":           "TEXT",   # date you marked it applied, or NULL
+    "source":               "TEXT",   # gmail, manual-link, scraper:<board>
     # ranking (filled by poller/ranker.py)
     "job_rank":             "INTEGER",  # 1-5, 5 = best fit; NULL = not ranked yet
     "rank_score":           "REAL",     # raw similarity score behind the rank
