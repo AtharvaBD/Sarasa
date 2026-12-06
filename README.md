@@ -1,4 +1,4 @@
-# sarasa
+# Sarasa
 
 Reads your Gmail, finds job opportunities with local LLMs (Ollama), follows links to the
 real job description, and saves each job to a SQLite database. A scraper also looks for
