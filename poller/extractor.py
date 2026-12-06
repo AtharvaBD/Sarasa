@@ -1,9 +1,12 @@
 """Job extractor: reads an email, and if it isn't the real job description, follows the link
-(via the link resolver) and reads the page instead.
+(via the link resolver) and reads the page instead. If that page is not the full description
+either, it presses the page's best safe button (see linkresolver.click_through) or follows the
+next best link.
 
-Contract with the resolver (poller/linkresolver.py, next step):
-    resolve(url, hint) -> {"url": final_url, "title": str, "text": page_text,
-                           "links": [{"url", "text"}, ...]}   or None if it found nothing
+Contract with the resolver (poller/linkresolver.py):
+    rank_links(links, hint) -> the safe links, best first
+    resolve(url, hint)      -> {"url", "title", "text", "links": ranked, "actions": [labels]} or None
+    click_through(url, hint)-> same shape plus "clicked", or None
 
 Usage (from sarasa/):
     python -m poller.extractor --selftest      # needs Ollama running
@@ -16,7 +19,7 @@ from poller import config, jobdb, llm_client, progress
 
 try:
     from poller import linkresolver
-except ImportError:   # not built yet, or Playwright missing
+except ImportError:   # Playwright missing
     linkresolver = None
 
 E = config.cfg["extractor"]
@@ -31,6 +34,7 @@ MAX_LIST = E["max_list_items"]
 RESOLVE = E["resolve_links"]
 EXTRACT_LABELS = set(E["extract_labels"])
 PLATFORMS = {p.lower() for p in E["platform_names"]}
+MIN_FULL_CHARS = E.get("min_full_chars", 250)   # real text a "full" description must contain
 
 SYSTEM_PROMPT = llm_client.prompt("extractor")
 
@@ -78,10 +82,14 @@ def _clean(raw):
         v = raw.get(f)
         items = [str(x).strip() for x in v if str(x).strip()][:MAX_LIST] if isinstance(v, list) else []
         job[f] = items or None
-    # Don't trust the small model's flag alone: real content means it's a full JD.
+
+    def size(v):
+        return len(v) if isinstance(v, str) else sum(len(x) for x in v or [])
     substance = sum(bool(x) for x in (job["job_desc"], job["responsibilities"],
                                       job["requirements"] or job["required_skills"]))
-    job["is_full_jd"] = bool(raw.get("is_full_jd")) or substance >= 2
+    chars = sum(size(job[f]) for f in ("job_desc", "responsibilities", "requirements", "required_skills"))
+    # The small model's flag alone is not trusted: a full JD also needs real text behind it.
+    job["is_full_jd"] = (bool(raw.get("is_full_jd")) or substance >= 2) and chars >= MIN_FULL_CHARS
     idx = raw.get("link_index")
     job["link_index"] = idx if isinstance(idx, int) else -1
     return job
@@ -143,7 +151,10 @@ def _ask(kind, meta, text, links, hint=""):
 
 def extract(email):
     """Returns a list of job dicts ready for jobdb.add_job (plus is_full_jd). May be empty."""
-    links = (email.get("urls") or [])[:MAX_LINKS]
+    links = email.get("urls") or []
+    if linkresolver:                                  # drop footer/unsubscribe/social links, best first
+        links = linkresolver.rank_links(links, email.get("subject", ""))
+    links = links[:MAX_LINKS]
     meta = (f"From: {email.get('from_name', '')} <{email.get('from_addr', '')}>\n"
             f"Subject: {email.get('subject', '')}\nReceived: {email.get('received_at', '')}")
     found = _ask("email", meta, email.get("body_text") or "", links)
@@ -154,27 +165,43 @@ def extract(email):
 
     out, seen = [], set()
     for job in found:
-        job_links = links
         final_link = next_link = _link(links, job["link_index"])
-        hops = 0
-        while not job["is_full_jd"] and next_link and RESOLVE and linkresolver and hops < MAX_HOPS:
-            hops += 1
+        visited = {next_link} if next_link else set()
+        page_url, can_click, hops = None, False, 0
+        while not job["is_full_jd"] and RESOLVE and linkresolver and hops < MAX_HOPS:
             hint = f"{job['company']} {job['job_title']}"
-            progress.note(f"not a full JD, following link (hop {hops}/{MAX_HOPS}): {next_link[:80]}")
-            with progress.stage("resolve link"):
-                page = linkresolver.resolve(next_link, hint)
+            if next_link:
+                progress.note(f"not a full JD, following link (hop {hops + 1}/{MAX_HOPS}): {next_link[:80]}")
+                with progress.stage("resolve link"):
+                    page = linkresolver.resolve(next_link, hint)
+            elif can_click:
+                progress.note(f"not a full JD, pressing the page's best button (hop {hops + 1}/{MAX_HOPS})")
+                with progress.stage("press button"):
+                    page = linkresolver.click_through(page_url, hint)
+            else:
+                break
+            hops += 1
             if not page:
                 break
             final_link = page["url"]
-            job_links = page.get("links") or []
+            visited.add(page["url"])
+            job_links = page.get("links") or []       # already ranked by the resolver
             with progress.stage("extract page"):
                 on_page = _ask("web page", f"URL: {page['url']}\nTitle: {page.get('title', '')}",
-                               page.get("text", ""), job_links, hint)
+                               page.get("text", ""), job_links[:10], hint)
             match = _best_match(on_page, job["job_title"])
             if not match:
                 break
             job = _merge(job, match)
-            next_link = None if job["is_full_jd"] else _link(job_links, job["link_index"])
+            if job["is_full_jd"]:
+                break
+            # Not the full posting yet: press the page's best safe button once, else follow the best link.
+            page_url = page["url"]
+            can_click = bool(page.get("actions")) and not page.get("clicked")
+            fresh = [l["url"] for l in job_links if l["url"] not in visited]
+            next_link = None if can_click or not fresh else fresh[0]
+            if next_link:
+                visited.add(next_link)
 
         key = (job["company"].lower(), job["job_title"].lower())
         if key in seen:
@@ -220,7 +247,7 @@ SAMPLES = [
 
 
 def selftest():
-    print(f"model={MODEL}  resolver={'yes' if linkresolver else 'not built yet'}")
+    print(f"model={MODEL}  resolver={'yes' if linkresolver else 'not available'}")
     for em in SAMPLES:
         print(f"\n{em['subject']}")
         jobs = extract(em)

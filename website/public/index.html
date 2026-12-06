@@ -5,6 +5,37 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sarasa</title>
 <link rel="stylesheet" href="style.css">
+<style>
+details.fold{margin:0 0 14px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:0 14px}
+details.fold>summary{cursor:pointer;padding:10px 0;font-weight:600;font-size:14px;color:var(--mute)}
+details.fold[open]>summary{color:var(--ink)}
+details.fold .cards{padding-bottom:14px}
+details.fold .log{margin-bottom:14px}
+.filters{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin-bottom:12px}
+.filters .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px 14px;margin-top:10px}
+.filters label.f{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--mute)}
+.filters label.f select,.filters label.f input{width:100%}
+.filters .searchrow{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.filters .searchrow input{flex:1;min-width:220px}
+.filters h3{font-size:12px;color:var(--mute);margin:14px 0 0;font-weight:600}
+.summaryline{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px;color:var(--mute);font-size:14px}
+.summaryline .sp{margin-left:auto;display:flex;gap:8px;align-items:center}
+.group{background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:8px;overflow:hidden}
+.ghead{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:0;border-radius:0;background:none;padding:11px 14px;cursor:pointer}
+.ghead:hover{background:color-mix(in srgb,var(--accent) 7%,transparent)}
+.ghead .chev{color:var(--mute);width:12px;font-size:11px}
+.ghead .name{font-weight:600;font-size:15px}
+.ghead .meta{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto;font-size:12px}
+.gbody{border-top:1px solid var(--line)}
+.job{display:grid;grid-template-columns:minmax(200px,1fr) auto auto;gap:6px 14px;align-items:center;padding:9px 14px 9px 38px;border-bottom:1px solid var(--line);cursor:pointer}
+.job:last-child{border-bottom:0}
+.job:hover{background:color-mix(in srgb,var(--accent) 7%,transparent)}
+.job .t{font-weight:500}
+.job .s{font-size:12px;color:var(--mute)}
+.job .tags{display:flex;gap:6px;flex-wrap:wrap}
+.job .acts{display:flex;gap:6px;align-items:center}
+@media(max-width:760px){.job{grid-template-columns:1fr}}
+</style>
 </head>
 <body>
 <main>
@@ -14,41 +45,73 @@
     <span class="stats" id="stats"></span>
   </header>
 
-  <h2 class="section">Run</h2>
-  <div class="cards" id="cards"></div>
+  <details class="fold">
+    <summary>Find new jobs (run the email reader or the internship scraper)</summary>
+    <div class="cards" id="cards"></div>
+  </details>
 
-  <div class="logbar"><h2>Activity</h2><button id="clearlog">Clear</button></div>
-  <div class="log" id="log" role="log" aria-live="off"></div>
+  <details class="fold">
+    <summary>Activity log</summary>
+    <div class="logbar" style="margin-top:0"><span></span><button id="clearlog">Clear</button></div>
+    <div class="log" id="log" role="log" aria-live="off"></div>
+  </details>
 
-  <h2 class="section">Jobs</h2>
+  <h2 class="section">Add a job yourself</h2>
   <div class="bar">
     <input id="link" type="url" placeholder="Found a job yourself? Paste its link here" aria-label="Job posting link">
     <button id="add" class="primary">Add job from link</button>
   </div>
   <div id="addmsg" role="status"></div>
-  <div class="bar">
-    <input id="q" type="search" placeholder="Search company or title" aria-label="Search jobs">
-    <label>Rank at least
-      <select id="minrank"><option value="0">any</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select>
-    </label>
-    <label><input id="only" type="checkbox"> Only jobs ready for a resume</label>
-    <button id="all" class="primary">Write resumes for all ready jobs</button>
+
+  <h2 class="section">Your jobs</h2>
+  <div class="filters">
+    <div class="searchrow">
+      <input id="q" type="search" placeholder="Search anything: company, title, location, skills, description..." aria-label="Search jobs">
+      <button id="clear">Clear filters</button>
+      <span id="active" class="stat"></span>
+    </div>
+    <div class="grid" id="basic"></div>
+    <h3 id="extrahead" hidden>More filters (found in your data)</h3>
+    <div class="grid" id="extra"></div>
+  </div>
+
+  <div class="summaryline">
     <span id="count"></span>
+    <span class="sp">
+      <label>Order companies by
+        <select id="gsort">
+          <option value="rank">Best fit first</option>
+          <option value="count">Most jobs first</option>
+          <option value="name">A to Z</option>
+          <option value="new">Newest first</option>
+        </select>
+      </label>
+      <label>Order jobs by
+        <select id="jsort">
+          <option value="rank">Best fit first</option>
+          <option value="new">Newest first</option>
+          <option value="deadline">Deadline soonest</option>
+          <option value="title">Title A to Z</option>
+        </select>
+      </label>
+      <button id="expand">Open all</button>
+      <button id="collapse">Close all</button>
+      <button id="all" class="primary">Make resumes for all full-description jobs</button>
+    </span>
   </div>
-  <div class="wrap">
-    <table>
-      <thead><tr id="head"></tr></thead>
-      <tbody id="rows"></tbody>
-    </table>
-    <div id="msg" class="empty" hidden></div>
-  </div>
+
+  <div id="groups"></div>
+  <div id="msg" class="empty" hidden></div>
 </main>
 <aside id="panel" aria-label="Job details"></aside>
 
 <script src="common.js"></script>
 <script>
 let jobs = [], batch = null, openId = null, tickN = 0, wasBusy = false;
-let sort = { key: "resume", dir: "ascending" };   // resumes already made first
+const F = { q: "", minRank: "", type: "", resume: "", detail: "", applied: "", deadline: "", source: "", company: "", extra: {} };
+let groupSort = "rank", jobSort = "rank";
+const userOpen = new Map();      // company key -> true/false once you click it
+let extraSig = "";
 
 // ---------- task cards (poller, scraper) ----------
 const cardUpdaters = {};
@@ -87,83 +150,200 @@ function taskCard(name, title, desc, opts) {
 }
 
 $("#cards").append(
-  taskCard("poller", "Poller", "Reads Gmail, finds job emails, saves and ranks them.", [
-    { key: "once", label: "Run once and stop", type: "checkbox" },
-    { key: "dry", label: "Dry run", type: "checkbox" },
-    { key: "limit", label: "Limit", type: "number", ph: "all" },
+  taskCard("poller", "Email reader", "Reads your Gmail, finds job emails, saves and rates them.", [
+    { key: "once", label: "Check once, then stop", type: "checkbox" },
+    { key: "dry", label: "Test run (saves nothing)", type: "checkbox" },
+    { key: "limit", label: "Max emails", type: "number", ph: "all" },
   ]),
-  taskCard("scraper", "Scraper", "Looks for internships and co-ops at your companies.", [
-    { key: "dry", label: "Dry run", type: "checkbox" },
-    { key: "limit", label: "Limit", type: "number", ph: "all" },
-    { key: "company", label: "Company", type: "text", ph: "all" },
+  taskCard("scraper", "Internship scraper", "Looks for internships and co-ops at the companies you chose.", [
+    { key: "dry", label: "Test run (saves nothing)", type: "checkbox" },
+    { key: "limit", label: "Max new jobs", type: "number", ph: "all" },
+    { key: "company", label: "Only this company", type: "text", ph: "all" },
   ]));
 
-// ---------- jobs table with sorting ----------
-const resumeOrder = { done: 0, running: 1, error: 2, none: 3 };
-const cols = [
-  { key: "id", label: "#", get: (j) => Number(j.id), first: "descending" },
-  { key: "company", label: "Company", get: (j) => j.company },
-  { key: "title", label: "Title", get: (j) => j.title },
-  { key: "rank", label: "Rank", get: (j) => (j.rank == null ? null : Number(j.rank)), first: "descending" },
-  { key: "ready", label: "Detail", get: (j) => (j._eligible ? 1 : 0), first: "descending" },
-  { key: "deadline", label: "Deadline", get: (j) => { const t = Date.parse(j.deadline); return isNaN(t) ? null : t; } },
-  { key: "resume", label: "Resume", get: (j) => resumeOrder[j.resume] ?? 9 },
-];
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+// ---------- helpers about a job ----------
+const ckey = (j) => String(j.company || "Unknown").trim().toLowerCase();
+const typeOf = (j) => /co-?op/i.test(j.title || "") ? "Co-op" : /intern/i.test(j.title || "") ? "Internship" : "Other";
+const sourceOf = (j) => String(j.source || "").startsWith("scraper") ? "Internship scraper" : "Email or added by link";
+const isApplied = (j) => j.applied === true || Number(j.applied) === 1;
+const deadlineMs = (j) => { const t = Date.parse(j.deadline); return isNaN(t) ? null : t; };
+const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); };
+function deadlineState(j) {
+  const t = deadlineMs(j);
+  if (t == null) return "none";
+  return t < startOfToday() ? "passed" : "open";
+}
+const resumeText = { running: "Writing resume...", done: "Resume ready", error: "Resume failed", none: "No resume" };
+const hayCache = new WeakMap();
+function hay(j) {
+  if (!hayCache.has(j)) {
+    hayCache.set(j, Object.entries(j).filter(([k]) => !k.startsWith("_"))
+      .map(([, v]) => Array.isArray(v) ? v.join(" ") : v && typeof v === "object" ? "" : String(v ?? ""))
+      .join(" ").toLowerCase());
+  }
+  return hayCache.get(j);
+}
+const nice = (k) => { const s = k.replace(/_/g, " ").trim(); return s[0].toUpperCase() + s.slice(1); };
 
-function compare(a, b) {
-  const col = cols.find((c) => c.key === sort.key), dir = sort.dir === "ascending" ? 1 : -1;
-  const x = col.get(a), y = col.get(b);
-  if (x == null && y != null) return 1;           // empty values always last
-  if (y == null && x != null) return -1;
-  let r = typeof x === "number" ? x - y : collator.compare(String(x ?? ""), String(y ?? ""));
-  if (r) return r * dir;
-  return ((b.rank ?? -1) - (a.rank ?? -1)) || (Number(b.id) - Number(a.id));   // ties: best rank, then newest
+function matches(j) {
+  if (F.q && !F.q.toLowerCase().split(/\s+/).every((w) => hay(j).includes(w))) return false;
+  if (F.minRank && (j.rank ?? 0) < Number(F.minRank)) return false;
+  if (F.type && typeOf(j) !== F.type) return false;
+  if (F.company && ckey(j) !== F.company) return false;
+  if (F.resume && j.resume !== F.resume) return false;
+  if (F.detail === "full" && !j._eligible) return false;
+  if (F.detail === "short" && j._eligible) return false;
+  if (F.applied === "yes" && !isApplied(j)) return false;
+  if (F.applied === "no" && isApplied(j)) return false;
+  if (F.source && sourceOf(j) !== F.source) return false;
+  if (F.deadline) {
+    const s = deadlineState(j);
+    if (F.deadline === "has" && s === "none") return false;
+    if (F.deadline === "open" && s === "passed") return false;
+    if (F.deadline === "passed" && s !== "passed") return false;
+    if (F.deadline === "none" && s !== "none") return false;
+  }
+  for (const [k, v] of Object.entries(F.extra)) if (v && String(j[k] ?? "") !== v) return false;
+  return true;
+}
+const activeCount = () => (F.q ? 1 : 0) + ["minRank", "type", "resume", "detail", "applied", "deadline", "source", "company"].filter((k) => F[k]).length + Object.values(F.extra).filter(Boolean).length;
+
+// ---------- filter controls ----------
+function field(label, key, options, target = F, parent = $("#basic")) {
+  const sel = el("select", { onchange: (e) => { target[key] = e.target.value; renderJobs(); } },
+    ...options.map(([v, t]) => el("option", { value: v }, t)));
+  sel.value = target[key] || "";
+  parent.append(el("label", { class: "f" }, label, sel));
+  return sel;
+}
+let companySel = null, companySig = "";
+
+function buildBasic() {
+  const box = $("#basic");
+  box.replaceChildren();
+  field("Company", "company", [["", "All companies"]]);
+  companySel = box.lastChild.querySelector("select");
+  field("Fit with your profile", "minRank", [["", "Any"], ["5", "5 only (best)"], ["4", "4 or better"], ["3", "3 or better"], ["2", "2 or better"]]);
+  field("Job type", "type", [["", "Any"], ["Internship", "Internship"], ["Co-op", "Co-op"], ["Other", "Other"]]);
+  field("Resume", "resume", [["", "Any"], ["done", "Resume ready"], ["none", "No resume yet"], ["error", "Resume failed"], ["running", "Being written now"]]);
+  field("Job description", "detail", [["", "Any"], ["full", "Full description"], ["short", "Short description"]]);
+  field("Application", "applied", [["", "Any"], ["no", "Not applied yet"], ["yes", "Already applied"]]);
+  field("Deadline", "deadline", [["", "Any"], ["has", "Has a deadline"], ["open", "Not passed (or none listed)"], ["passed", "Already passed"], ["none", "No deadline listed"]]);
+  field("Where it came from", "source", [["", "Anywhere"], ["Internship scraper", "Internship scraper"], ["Email or added by link", "Email or added by link"]]);
 }
 
-function renderHead() {
-  $("#head").replaceChildren(...cols.map((c) => {
-    const th = el("th", { scope: "col" }, el("button", { onclick: () => {
-      sort = sort.key === c.key
-        ? { key: c.key, dir: sort.dir === "ascending" ? "descending" : "ascending" }
-        : { key: c.key, dir: c.first || "ascending" };
-      renderHead(); renderJobs();
-    } }, c.label));
-    if (sort.key === c.key) th.setAttribute("aria-sort", sort.dir);
-    return th;
-  }), el("th", {}));
+function updateCompanyOptions() {
+  const names = new Map();
+  for (const j of jobs) names.set(ckey(j), j.company || "Unknown");
+  const list = [...names].sort((a, b) => a[1].localeCompare(b[1]));
+  const sig = list.map((x) => x[0]).join("|");
+  if (sig === companySig) return;
+  companySig = sig;
+  companySel.replaceChildren(el("option", { value: "" }, "All companies"), ...list.map(([k, n]) => el("option", { value: k }, n)));
+  companySel.value = F.company;
 }
 
-const label = { running: "Writing...", done: "Made", error: "Failed", none: "Not yet" };
-function row(j) {
-  return el("tr", { onclick: () => openPanel(j) },
-    el("td", { class: "num" }, j.id), el("td", {}, j.company), el("td", {}, j.title),
-    el("td", { class: "num" }, j.rank != null ? `${j.rank}/5` : "-"),
-    el("td", {}, el("span", { class: "tag " + (j._eligible ? "ok" : "no"), title: j._reason }, j._eligible ? "Ready" : "Thin")),
-    el("td", {}, j.deadline || "None listed"),
-    el("td", { title: j.resume_error || "" }, label[j.resume]),
-    el("td", {},
+// Any other column with a small set of short values becomes a dropdown automatically.
+const NOT_FILTERS = /(desc|title|rank|link|url|path|_at$|_id$|^id$|resume|cover|reason|score|requirement|responsib|skill|company|deadline|applied|source|note|email)/i;
+function updateExtraFilters() {
+  const found = new Map();
+  for (const j of jobs) for (const [k, v] of Object.entries(j)) {
+    if (k.startsWith("_") || NOT_FILTERS.test(k)) continue;
+    if (v == null || typeof v === "object" || typeof v === "boolean" && false) continue;
+    const s = String(v).trim();
+    if (!s || s.length > 40) { found.set(k, null); continue; }
+    if (found.get(k) === null) continue;
+    if (!found.has(k)) found.set(k, new Set());
+    found.get(k).add(s);
+  }
+  const usable = [...found].filter(([, set]) => set && set.size >= 2 && set.size <= 20);
+  const sig = usable.map(([k, s]) => k + ":" + [...s].sort().join(",")).join("|");
+  if (sig === extraSig) return;
+  extraSig = sig;
+  const box = $("#extra");
+  box.replaceChildren();
+  $("#extrahead").hidden = !usable.length;
+  for (const [k, set] of usable) {
+    field(nice(k), k, [["", "Any"], ...[...set].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map((v) => [v, v])], F.extra, box);
+  }
+}
+
+// ---------- grouping and rendering ----------
+const cmpRank = (a, b) => ((b.rank ?? -1) - (a.rank ?? -1)) || (Number(b.id) - Number(a.id));
+const jobCompare = {
+  rank: cmpRank,
+  new: (a, b) => Number(b.id) - Number(a.id),
+  title: (a, b) => String(a.title).localeCompare(String(b.title), undefined, { numeric: true }),
+  deadline: (a, b) => {
+    const x = deadlineMs(a), y = deadlineMs(b);
+    if (x == null && y == null) return cmpRank(a, b);
+    if (x == null) return 1;
+    if (y == null) return -1;
+    return x - y || cmpRank(a, b);
+  },
+};
+const best = (g) => Math.max(...g.jobs.map((j) => j.rank ?? 0));
+const groupCompare = {
+  rank: (a, b) => best(b) - best(a) || b.jobs.length - a.jobs.length || a.name.localeCompare(b.name),
+  count: (a, b) => b.jobs.length - a.jobs.length || a.name.localeCompare(b.name),
+  name: (a, b) => a.name.localeCompare(b.name),
+  new: (a, b) => Math.max(...b.jobs.map((j) => Number(j.id))) - Math.max(...a.jobs.map((j) => Number(j.id))),
+};
+
+function jobRow(j) {
+  const fit = j.rank != null ? `Fit ${j.rank}/5` : "Not rated";
+  const dl = deadlineState(j);
+  return el("div", { class: "job", onclick: () => openPanel(j) },
+    el("div", {}, el("div", { class: "t" }, j.title),
+      el("div", { class: "s" }, [typeOf(j), j.deadline ? (dl === "passed" ? "Deadline passed: " : "Deadline: ") + j.deadline : "No deadline listed"].join(" · "))),
+    el("div", { class: "tags" },
+      el("span", { class: "tag " + (j.rank >= 4 ? "ok" : j.rank === 3 ? "no" : "idle"), title: "How well this job matches your profile" }, fit),
+      el("span", { class: "tag " + (j._eligible ? "ok" : "no"), title: j._reason }, j._eligible ? "Full description" : "Short description"),
+      el("span", { class: "tag " + (j.resume === "done" ? "ok" : j.resume === "error" ? "bad" : "idle"), title: j.resume_error || "" }, resumeText[j.resume]),
+      isApplied(j) ? el("span", { class: "tag ok" }, "Applied") : null),
+    el("div", { class: "acts" },
       el("button", { disabled: j.resume === "running", onclick: (e) => { e.stopPropagation(); generate(j); } },
-        j.resume === "done" ? "Write again" : "Write resume"),
-      " ",
-      j.resume === "done"
-        ? el("button", { class: "danger", onclick: (e) => { e.stopPropagation(); removeResume(j); } }, "Delete")
-        : null,
-      " ",
+        j.resume === "done" ? "Remake resume" : "Make resume"),
+      j.resume === "done" ? el("button", { class: "danger", onclick: (e) => { e.stopPropagation(); removeResume(j); } }, "Delete resume") : null,
       el("a", { href: `apply.html?job=${encodeURIComponent(j.id)}`, onclick: (e) => e.stopPropagation() }, "Apply")));
 }
 
+function groupNode(g, open) {
+  const made = g.jobs.filter((j) => j.resume === "done").length, applied = g.jobs.filter(isApplied).length, top = best(g);
+  const head = el("button", { class: "ghead", "aria-expanded": String(open), onclick: () => { userOpen.set(g.key, !open); renderJobs(); } },
+    el("span", { class: "chev" }, open ? "\u25BC" : "\u25B6"),
+    el("span", { class: "name" }, g.name),
+    el("span", { class: "meta" },
+      el("span", { class: "tag idle" }, `${g.jobs.length} job${g.jobs.length > 1 ? "s" : ""}`),
+      top ? el("span", { class: "tag " + (top >= 4 ? "ok" : "idle") }, `Best fit ${top}/5`) : null,
+      made ? el("span", { class: "tag ok" }, `${made} resume${made > 1 ? "s" : ""}`) : null,
+      applied ? el("span", { class: "tag ok" }, `${applied} applied`) : null));
+  return el("div", { class: "group" }, head,
+    open ? el("div", { class: "gbody" }, ...g.jobs.slice().sort(jobCompare[jobSort]).map(jobRow)) : null);
+}
+
 function renderJobs() {
-  const q = $("#q").value.toLowerCase(), only = $("#only").checked, min = Number($("#minrank").value);
-  const rows = jobs
-    .filter((j) => (!only || j._eligible) && (!min || (j.rank ?? 0) >= min) && `${j.company} ${j.title}`.toLowerCase().includes(q))
-    .sort(compare);
-  $("#count").textContent = `${rows.length} of ${jobs.length} jobs`;
+  const rows = jobs.filter(matches);
+  const map = new Map();
+  for (const j of rows) {
+    const k = ckey(j);
+    if (!map.has(k)) map.set(k, { key: k, name: j.company || "Unknown", jobs: [] });
+    map.get(k).jobs.push(j);
+  }
+  const groups = [...map.values()].sort(groupCompare[groupSort]);
+  const filtering = activeCount() > 0;
+  const nAct = activeCount();
+  $("#active").textContent = nAct ? `${nAct} filter${nAct > 1 ? "s" : ""} on` : "";
+  $("#count").textContent = `Showing ${rows.length} of ${jobs.length} jobs from ${groups.length} companies`;
   $("#all").disabled = batch?.state === "running";
-  $("#all").textContent = batch?.state === "running" ? "Writing resumes..." : "Write resumes for all ready jobs";
-  $("#rows").replaceChildren(...rows.map(row));
+  $("#all").textContent = batch?.state === "running" ? "Making resumes..." : "Make resumes for all full-description jobs";
+  $("#groups").replaceChildren(...groups.map((g) => groupNode(g, userOpen.has(g.key) ? userOpen.get(g.key) : filtering)));
+  $("#msg").hidden = Boolean(rows.length) || !jobs.length;
+  if (!rows.length && jobs.length) $("#msg").textContent = "No jobs match these filters. Press Clear filters.";
+  $("#expand").onclick = () => { groups.forEach((g) => userOpen.set(g.key, true)); renderJobs(); };
+  $("#collapse").onclick = () => { groups.forEach((g) => userOpen.set(g.key, false)); renderJobs(); };
   const ready = jobs.filter((j) => j._eligible).length, made = jobs.filter((j) => j.resume === "done").length;
-  $("#stats").textContent = `${jobs.length} jobs · ${ready} ready · ${made} resumes`;
+  $("#stats").textContent = `${jobs.length} jobs · ${ready} with full description · ${made} resumes`;
 }
 
 async function loadJobs() {
@@ -172,6 +352,8 @@ async function loadJobs() {
     const r = await api("/api/jobs");
     jobs = r.jobs; batch = r.batch;
     $("#msg").hidden = true;
+    updateCompanyOptions();
+    updateExtraFilters();
   } catch (e) {
     $("#msg").hidden = false; $("#msg").textContent = "Could not read the jobs: " + e.message;
   }
@@ -204,7 +386,7 @@ async function refreshPanel() {
   if (!j) return;
   const p = $("#panel");
   const head = [el("button", { onclick: () => { openId = null; p.classList.remove("open"); } }, "Close"),
-    el("h2", {}, j.title), el("p", { class: "sub" }, j.company + (j.rank != null ? ` · rank ${j.rank}/5` : ""))];
+    el("h2", {}, j.title), el("p", { class: "sub" }, j.company + (j.rank != null ? ` · fit ${j.rank}/5` : ""))];
   if (j.link && /^https?:\/\//.test(j.link)) head[2].append(" — ", el("a", { href: j.link, target: "_blank", rel: "noopener" }, "Open posting"));
   let body;
   try {
@@ -215,7 +397,7 @@ async function refreshPanel() {
         el("button", { class: "primary", onclick: () => window.open(`/api/pdf/${encodeURIComponent(j.id)}`) }, "Open PDF"),
         d.files?.cover_letter ? el("button", { onclick: () => window.open(`/api/pdf/${encodeURIComponent(j.id)}?cover=1`) }, "Cover letter PDF") : null,
         el("button", { onclick: () => navigator.clipboard.writeText(d.markdown) }, "Copy as Markdown"),
-        el("button", { disabled: j.resume === "running", onclick: () => generate(j) }, "Write again"),
+        el("button", { disabled: j.resume === "running", onclick: () => generate(j) }, "Remake resume"),
         el("button", { class: "danger", disabled: j.resume === "running", onclick: () => removeResume(j) }, "Delete resume")),
       ...(d.problems.length ? [sec("Check before using", ...d.problems.map((x) => el("div", { class: "warn" }, x)))] : []),
       sec("Summary", el("p", {}, r.summary || "")),
@@ -229,9 +411,9 @@ async function refreshPanel() {
     ];
   } catch {
     body = [el("div", { class: "row" }, el("button", { class: "primary", disabled: j.resume === "running", onclick: () => generate(j) },
-      j.resume === "running" ? "Writing..." : "Write resume")),
+      j.resume === "running" ? "Writing..." : "Make resume")),
       j.resume === "error" ? el("div", { class: "warn" }, j.resume_error || "Failed") : null,
-      el("p", { class: "sub" }, j._eligible ? "This job has enough detail." : "Not ready: " + j._reason + ". You can still write one."),
+      el("p", { class: "sub" }, j._eligible ? "This job has enough detail." : "Short description: " + j._reason + ". You can still make a resume."),
       sec("Description", el("pre", {}, j.description || "(empty)")),
       j.requirements ? sec("Requirements", el("pre", {}, j.requirements)) : null];
   }
@@ -248,8 +430,8 @@ async function addLink() {
   try {
     const r = await post("/api/add-link", { url });
     if (r.ok) {
-      out.textContent = `Added: ${r.job.company} - ${r.job.title}` + (r.rank ? ` (rank ${r.rank}/5)` : "") +
-        (r.ready ? "" : " (thin: the page had little detail, so a resume may be weak)");
+      out.textContent = `Added: ${r.job.company} - ${r.job.title}` + (r.rank ? ` (fit ${r.rank}/5)` : "") +
+        (r.ready ? "" : " (short description: the page had little detail, so a resume may be weak)");
       $("#link").value = "";
     } else out.textContent = "Not added: " + r.reason;
   } catch (e) { out.textContent = "Failed: " + e.message; }
@@ -271,16 +453,23 @@ async function tick() {
 
 $("#add").addEventListener("click", addLink);
 $("#link").addEventListener("keydown", (e) => { if (e.key === "Enter") addLink(); });
-$("#q").addEventListener("input", renderJobs);
-$("#only").addEventListener("change", renderJobs);
-$("#minrank").addEventListener("change", renderJobs);
+$("#q").addEventListener("input", (e) => { F.q = e.target.value.trim(); renderJobs(); });
+$("#gsort").addEventListener("change", (e) => { groupSort = e.target.value; renderJobs(); });
+$("#jsort").addEventListener("change", (e) => { jobSort = e.target.value; renderJobs(); });
+$("#clear").addEventListener("click", () => {
+  Object.assign(F, { q: "", minRank: "", type: "", resume: "", detail: "", applied: "", deadline: "", source: "", company: "", extra: {} });
+  $("#q").value = "";
+  companySig = ""; extraSig = "";
+  buildBasic(); updateCompanyOptions(); updateExtraFilters();
+  renderJobs();
+});
 $("#clearlog").addEventListener("click", () => $("#log").replaceChildren());
 $("#all").addEventListener("click", async () => {
   try { await post("/api/generate-all"); } catch (e) { alert(e.message); }
   loadJobs();
 });
 
-renderHead();
+buildBasic();
 loadJobs();
 tick();
 setInterval(tick, 2000);
