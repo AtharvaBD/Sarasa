@@ -4,62 +4,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sarasa</title>
-<style>
-:root{--bg:#eceff3;--panel:#fafbfc;--ink:#14202e;--mute:#5b6978;--line:#d3d9e0;--accent:#2457d6;--accent-ink:#fff;--ok:#1d7a4b;--warn:#9c5700;--bad:#a63232}
-@media(prefers-color-scheme:dark){:root{--bg:#10151c;--panel:#18202a;--ink:#e6ebf1;--mute:#93a1b1;--line:#2a3441;--accent:#6c97ff;--accent-ink:#0b1220;--ok:#58c28b;--warn:#e3a550;--bad:#ef8585}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 ui-sans-serif,system-ui,"Segoe UI",Roboto,sans-serif}
-main{max-width:1100px;margin:0 auto;padding:28px 20px 80px}
-h1{font-size:26px;margin:0 0 20px;letter-spacing:-.01em}
-button{font:inherit;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:5px 12px;border-radius:6px;cursor:pointer}
-button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
-button:disabled{opacity:.5;cursor:default}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-
-#steps{display:grid;grid-template-columns:repeat(4,1fr);gap:0;list-style:none;margin:0 0 28px;padding:0}
-#steps li{padding:12px 14px 14px;border-top:4px solid var(--line);background:var(--panel)}
-#steps li+li{border-left:1px solid var(--bg)}
-#steps li.done{border-top-color:var(--ok)}
-#steps li.now{border-top-color:var(--accent);box-shadow:inset 0 -3px 0 var(--accent)}
-#steps b{display:block;font-size:15px}
-#steps span{color:var(--mute);font-size:13px}
-#steps li.now b::after{content:" (you are here)";font-weight:400;color:var(--accent);font-size:13px}
-
-.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
-.bar input[type=search],.bar input[type=url]{flex:1;min-width:180px;font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)}
-.bar label{color:var(--mute);font-size:14px}
-#count{color:var(--mute);font-size:14px;margin-left:auto}
-#addmsg{color:var(--mute);font-size:14px;margin:-4px 0 14px;min-height:21px}
-.wrap{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px}
-table{width:100%;border-collapse:collapse}
-th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
-th{font-weight:600;color:var(--mute);font-size:13px}
-tbody tr{cursor:pointer}
-tbody tr:hover{background:color-mix(in srgb,var(--accent) 7%,transparent)}
-tr:last-child td{border-bottom:0}
-.tag{padding:1px 8px;border-radius:10px;font-size:12px;border:1px solid currentColor}
-.tag.ok{color:var(--ok)}.tag.no{color:var(--warn)}
-.empty{padding:28px;color:var(--mute)}
-
-aside{position:fixed;inset:0 0 0 auto;width:min(600px,100%);background:var(--panel);border-left:1px solid var(--line);padding:22px 24px 40px;overflow-y:auto;transform:translateX(100%);transition:transform .18s ease;box-shadow:-10px 0 30px rgba(0,0,0,.12)}
-aside.open{transform:none}
-aside h2{margin:0 0 2px;font-size:20px}
-aside h3{margin:20px 0 6px;font-size:14px;color:var(--mute)}
-aside p{margin:6px 0}
-aside ul{margin:4px 0;padding-left:20px}
-.sub{color:var(--mute);margin:0 0 14px}
-.warn{border-left:3px solid var(--warn);padding:2px 10px;margin:8px 0;color:var(--warn)}
-.sug{border-left:3px solid var(--accent);padding:2px 10px;margin:6px 0}
-.row{display:flex;gap:8px;margin:12px 0}
-pre{white-space:pre-wrap;font:inherit;margin:6px 0}
-@media(max-width:700px){#steps{grid-template-columns:1fr 1fr}}
-@media(prefers-reduced-motion:reduce){aside{transition:none}}
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main>
-  <h1>Sarasa</h1>
-  <ol id="steps"></ol>
+  <header class="top">
+    <h1>Sarasa</h1>
+    <nav><a href="/" aria-current="page">Jobs</a><a href="train.html">Training</a></nav>
+    <span class="stats" id="stats"></span>
+  </header>
+
+  <h2 class="section">Run</h2>
+  <div class="cards" id="cards"></div>
+
+  <div class="logbar"><h2>Activity</h2><button id="clearlog">Clear</button></div>
+  <div class="log" id="log" role="log" aria-live="off"></div>
+
+  <h2 class="section">Jobs</h2>
   <div class="bar">
     <input id="link" type="url" placeholder="Found a job yourself? Paste its link here" aria-label="Job posting link">
     <button id="add" class="primary">Add job from link</button>
@@ -67,13 +28,16 @@ pre{white-space:pre-wrap;font:inherit;margin:6px 0}
   <div id="addmsg" role="status"></div>
   <div class="bar">
     <input id="q" type="search" placeholder="Search company or title" aria-label="Search jobs">
+    <label>Rank at least
+      <select id="minrank"><option value="0">any</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select>
+    </label>
     <label><input id="only" type="checkbox"> Only jobs ready for a resume</label>
     <button id="all" class="primary">Write resumes for all ready jobs</button>
     <span id="count"></span>
   </div>
   <div class="wrap">
     <table>
-      <thead><tr><th>Company</th><th>Title</th><th>Detail</th><th>Deadline</th><th>Resume</th><th></th></tr></thead>
+      <thead><tr id="head"></tr></thead>
       <tbody id="rows"></tbody>
     </table>
     <div id="msg" class="empty" hidden></div>
@@ -81,35 +45,122 @@ pre{white-space:pre-wrap;font:inherit;margin:6px 0}
 </main>
 <aside id="panel" aria-label="Job details"></aside>
 
+<script src="common.js"></script>
 <script>
-const $ = (s) => document.querySelector(s);
-// Everything from emails is inserted as text, never as HTML.
-const el = (tag, attrs = {}, ...kids) => {
-  const n = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (k === "class") n.className = v;
-    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
-    else if (v !== false && v != null) n.setAttribute(k, v === true ? "" : v);
-  }
-  n.append(...kids.flat().filter((x) => x != null && x !== false));
-  return n;
-};
-const api = async (url, opt) => {
-  const r = await fetch(url, opt);
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || r.statusText);
-  return j;
-};
+let jobs = [], batch = null, openId = null, tickN = 0, wasBusy = false;
+let sort = { key: "id", dir: "descending" };
 
-let jobs = [], batch = null, timer = null, openId = null;
+// ---------- task cards (poller, scraper) ----------
+const cardUpdaters = {};
+function taskCard(name, title, desc, opts) {
+  const inputs = opts.map((o) => o.type === "checkbox"
+    ? el("label", {}, el("input", { type: "checkbox", id: `${name}-${o.key}` }), " " + o.label)
+    : el("label", {}, o.label + " ", el("input", { type: o.type, id: `${name}-${o.key}`, placeholder: o.ph || "" })));
+  const tag = el("span", { class: "tag idle" }, "Idle");
+  const err = el("div", { class: "err" });
+  const btn = el("button", { class: "primary" }, "Start");
+  btn.addEventListener("click", async () => {
+    err.textContent = "";
+    try {
+      if (btn.dataset.running === "1") await post(`/api/tasks/${name}/stop`);
+      else {
+        const body = {};
+        for (const o of opts) {
+          const i = $(`#${name}-${o.key}`);
+          body[o.key] = o.type === "checkbox" ? i.checked : i.value.trim() || undefined;
+        }
+        await post(`/api/tasks/${name}/start`, body);
+      }
+    } catch (e) { err.textContent = e.message; }
+    tick();
+  });
+  cardUpdaters[name] = (t) => {
+    const state = t?.state || "none", on = state === "running";
+    setTag(tag, state);
+    btn.dataset.running = on ? "1" : "0";
+    btn.textContent = on ? (t.stopping ? "Stopping..." : "Stop") : "Start";
+    btn.className = on ? "danger" : "primary";
+    btn.disabled = on && t.stopping;
+    inputs.forEach((l) => l.querySelector("input").disabled = on);
+  };
+  return el("div", { class: "card" }, el("h2", {}, title, tag), el("p", {}, desc), el("div", { class: "opts" }, inputs), btn, err);
+}
 
-async function loadStatus() {
-  const s = await api("/api/status");
-  $("#steps").replaceChildren(...s.steps.map((st, i) =>
-    el("li", { class: (st.done ? "done " : "") + (i === s.current ? "now" : "") }, el("b", {}, st.title), el("span", {}, st.detail))));
+$("#cards").append(
+  taskCard("poller", "Poller", "Reads Gmail, finds job emails, saves and ranks them.", [
+    { key: "once", label: "Run once and stop", type: "checkbox" },
+    { key: "dry", label: "Dry run", type: "checkbox" },
+    { key: "limit", label: "Limit", type: "number", ph: "all" },
+  ]),
+  taskCard("scraper", "Scraper", "Looks for internships and co-ops at your companies.", [
+    { key: "dry", label: "Dry run", type: "checkbox" },
+    { key: "limit", label: "Limit", type: "number", ph: "all" },
+    { key: "company", label: "Company", type: "text", ph: "all" },
+  ]));
+
+// ---------- jobs table with sorting ----------
+const resumeOrder = { done: 0, running: 1, error: 2, none: 3 };
+const cols = [
+  { key: "id", label: "#", get: (j) => Number(j.id), first: "descending" },
+  { key: "company", label: "Company", get: (j) => j.company },
+  { key: "title", label: "Title", get: (j) => j.title },
+  { key: "rank", label: "Rank", get: (j) => (j.rank == null ? null : Number(j.rank)), first: "descending" },
+  { key: "ready", label: "Detail", get: (j) => (j._eligible ? 1 : 0), first: "descending" },
+  { key: "deadline", label: "Deadline", get: (j) => { const t = Date.parse(j.deadline); return isNaN(t) ? null : t; } },
+  { key: "resume", label: "Resume", get: (j) => resumeOrder[j.resume] ?? 9 },
+];
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+function compare(a, b) {
+  const col = cols.find((c) => c.key === sort.key), dir = sort.dir === "ascending" ? 1 : -1;
+  const x = col.get(a), y = col.get(b);
+  if (x == null && y != null) return 1;           // empty values always last
+  if (y == null && x != null) return -1;
+  let r = typeof x === "number" ? x - y : collator.compare(String(x ?? ""), String(y ?? ""));
+  if (r) return r * dir;
+  return Number(b.id) - Number(a.id);             // ties: newest first
+}
+
+function renderHead() {
+  $("#head").replaceChildren(...cols.map((c) => {
+    const th = el("th", { scope: "col" }, el("button", { onclick: () => {
+      sort = sort.key === c.key
+        ? { key: c.key, dir: sort.dir === "ascending" ? "descending" : "ascending" }
+        : { key: c.key, dir: c.first || "ascending" };
+      renderHead(); renderJobs();
+    } }, c.label));
+    if (sort.key === c.key) th.setAttribute("aria-sort", sort.dir);
+    return th;
+  }), el("th", {}));
+}
+
+const label = { running: "Writing...", done: "Made", error: "Failed", none: "Not yet" };
+function row(j) {
+  return el("tr", { onclick: () => openPanel(j) },
+    el("td", { class: "num" }, j.id), el("td", {}, j.company), el("td", {}, j.title),
+    el("td", { class: "num" }, j.rank != null ? `${j.rank}/5` : "-"),
+    el("td", {}, el("span", { class: "tag " + (j._eligible ? "ok" : "no"), title: j._reason }, j._eligible ? "Ready" : "Thin")),
+    el("td", {}, j.deadline || "None listed"),
+    el("td", { title: j.resume_error || "" }, label[j.resume]),
+    el("td", {}, el("button", { disabled: j.resume === "running", onclick: (e) => { e.stopPropagation(); generate(j); } },
+      j.resume === "done" ? "Write again" : "Write resume")));
+}
+
+function renderJobs() {
+  const q = $("#q").value.toLowerCase(), only = $("#only").checked, min = Number($("#minrank").value);
+  const rows = jobs
+    .filter((j) => (!only || j._eligible) && (!min || (j.rank ?? 0) >= min) && `${j.company} ${j.title}`.toLowerCase().includes(q))
+    .sort(compare);
+  $("#count").textContent = `${rows.length} of ${jobs.length} jobs`;
+  $("#all").disabled = batch?.state === "running";
+  $("#all").textContent = batch?.state === "running" ? "Writing resumes..." : "Write resumes for all ready jobs";
+  $("#rows").replaceChildren(...rows.map(row));
+  const ready = jobs.filter((j) => j._eligible).length, made = jobs.filter((j) => j.resume === "done").length;
+  $("#stats").textContent = `${jobs.length} jobs · ${ready} ready · ${made} resumes`;
 }
 
 async function loadJobs() {
+  const before = jobs.find((x) => x.id === openId)?.resume;
   try {
     const r = await api("/api/jobs");
     jobs = r.jobs; batch = r.batch;
@@ -118,36 +169,15 @@ async function loadJobs() {
     $("#msg").hidden = false; $("#msg").textContent = "Could not read the jobs: " + e.message;
   }
   renderJobs();
-  clearTimeout(timer);
-  if (batch?.state === "running" || jobs.some((j) => j.resume === "running"))
-    timer = setTimeout(() => { loadJobs(); loadStatus(); if (openId) refreshPanel(); }, 3000);
-}
-
-function renderJobs() {
-  const q = $("#q").value.toLowerCase(), only = $("#only").checked;
-  const rows = jobs.filter((j) => (!only || j._eligible) && `${j.company} ${j.title}`.toLowerCase().includes(q));
-  $("#count").textContent = `${rows.length} of ${jobs.length} jobs`;
-  $("#all").disabled = batch?.state === "running";
-  $("#all").textContent = batch?.state === "running" ? "Writing resumes…" : "Write resumes for all ready jobs";
-  $("#rows").replaceChildren(...rows.map(row));
-}
-
-const label = { running: "Writing…", done: "Made", error: "Failed", none: "Not yet" };
-function row(j) {
-  return el("tr", { onclick: () => openPanel(j) },
-    el("td", {}, j.company), el("td", {}, j.title),
-    el("td", {}, el("span", { class: "tag " + (j._eligible ? "ok" : "no"), title: j._reason }, j._eligible ? "Ready" : "Thin")),
-    el("td", {}, j.deadline || "None listed"),
-    el("td", { title: j.resume_error || "" }, label[j.resume]),
-    el("td", {}, el("button", { disabled: j.resume === "running", onclick: (e) => { e.stopPropagation(); generate(j); } },
-      j.resume === "done" ? "Write again" : "Write resume")));
+  if (openId && jobs.find((x) => x.id === openId)?.resume !== before) refreshPanel();
 }
 
 async function generate(j) {
-  try { await api(`/api/generate/${encodeURIComponent(j.id)}`, { method: "POST" }); } catch (e) { alert(e.message); }
+  try { await post(`/api/generate/${encodeURIComponent(j.id)}`); } catch (e) { alert(e.message); }
   loadJobs();
 }
 
+// ---------- side panel ----------
 const sec = (title, ...kids) => el("div", {}, el("h3", {}, title), ...kids);
 
 async function openPanel(j) {
@@ -161,7 +191,7 @@ async function refreshPanel() {
   if (!j) return;
   const p = $("#panel");
   const head = [el("button", { onclick: () => { openId = null; p.classList.remove("open"); } }, "Close"),
-    el("h2", {}, j.title), el("p", { class: "sub" }, j.company)];
+    el("h2", {}, j.title), el("p", { class: "sub" }, j.company + (j.rank != null ? ` · rank ${j.rank}/5` : ""))];
   if (j.link && /^https?:\/\//.test(j.link)) head[2].append(" — ", el("a", { href: j.link, target: "_blank", rel: "noopener" }, "Open posting"));
   let body;
   try {
@@ -185,7 +215,7 @@ async function refreshPanel() {
     ];
   } catch {
     body = [el("div", { class: "row" }, el("button", { class: "primary", disabled: j.resume === "running", onclick: () => generate(j) },
-      j.resume === "running" ? "Writing…" : "Write resume")),
+      j.resume === "running" ? "Writing..." : "Write resume")),
       j.resume === "error" ? el("div", { class: "warn" }, j.resume_error || "Failed") : null,
       el("p", { class: "sub" }, j._eligible ? "This job has enough detail." : "Not ready: " + j._reason + ". You can still write one."),
       sec("Description", el("pre", {}, j.description || "(empty)")),
@@ -194,37 +224,52 @@ async function refreshPanel() {
   p.replaceChildren(...head, ...body);
 }
 
+// ---------- add by link ----------
 async function addLink() {
   const url = $("#link").value.trim();
   if (!url) return;
   const out = $("#addmsg");
   $("#add").disabled = true;
-  out.textContent = "Reading the page and checking if it is a job…";
+  out.textContent = "Reading the page and checking if it is a job...";
   try {
-    const r = await api("/api/add-link", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) });
+    const r = await post("/api/add-link", { url });
     if (r.ok) {
-      out.textContent = `Added: ${r.job.company} - ${r.job.title}` + (r.ready ? "" : " (thin: the page had little detail, so a resume may be weak)");
+      out.textContent = `Added: ${r.job.company} - ${r.job.title}` + (r.rank ? ` (rank ${r.rank}/5)` : "") +
+        (r.ready ? "" : " (thin: the page had little detail, so a resume may be weak)");
       $("#link").value = "";
-    } else {
-      out.textContent = "Not added: " + r.reason;
-    }
-  } catch (e) {
-    out.textContent = "Failed: " + e.message;
-  }
+    } else out.textContent = "Not added: " + r.reason;
+  } catch (e) { out.textContent = "Failed: " + e.message; }
   $("#add").disabled = false;
-  loadJobs(); loadStatus();
+  loadJobs();
+}
+
+// ---------- polling ----------
+async function tick() {
+  try {
+    pollLog($("#log")).catch(() => {});
+    const t = await api("/api/tasks");
+    cardUpdaters.poller(t.poller); cardUpdaters.scraper(t.scraper);
+    const busy = Object.values(t).some((x) => x?.state === "running") || batch?.state === "running" || jobs.some((j) => j.resume === "running");
+    if ((busy && ++tickN % 4 === 0) || (wasBusy && !busy)) loadJobs();
+    wasBusy = busy;
+  } catch {}
 }
 
 $("#add").addEventListener("click", addLink);
 $("#link").addEventListener("keydown", (e) => { if (e.key === "Enter") addLink(); });
 $("#q").addEventListener("input", renderJobs);
 $("#only").addEventListener("change", renderJobs);
+$("#minrank").addEventListener("change", renderJobs);
+$("#clearlog").addEventListener("click", () => $("#log").replaceChildren());
 $("#all").addEventListener("click", async () => {
-  try { await api("/api/generate-all", { method: "POST" }); } catch (e) { alert(e.message); }
+  try { await post("/api/generate-all"); } catch (e) { alert(e.message); }
   loadJobs();
 });
-loadStatus().catch(() => {});
+
+renderHead();
 loadJobs();
+tick();
+setInterval(tick, 2000);
 </script>
 </body>
 </html>

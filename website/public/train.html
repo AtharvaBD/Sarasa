@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sarasa - Training</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header class="top">
+    <h1>Sarasa</h1>
+    <nav><a href="/">Jobs</a><a href="train.html" aria-current="page">Training</a></nav>
+  </header>
+
+  <p class="intro">Each model is trained from labels you give it. Run the poller to collect examples, label them in a terminal
+  (it is interactive, so copy the command below), then train. Don't run the poller while training.</p>
+
+  <div class="running-bar">
+    <span class="tag idle" id="trainTag">Idle</span>
+    <span id="trainLabel" class="stat"></span>
+    <button id="stop" class="danger" hidden>Stop training</button>
+    <span class="err" id="err"></span>
+  </div>
+
+  <div class="cards" id="roles"></div>
+
+  <div class="logbar"><h2>Activity</h2><button id="clearlog">Clear</button></div>
+  <div class="log" id="log" role="log" aria-live="off"></div>
+</main>
+
+<script src="common.js"></script>
+<script>
+const cards = new Map();   // role -> { update(role, trainRunning) }
+let trainRunning = false, lastState = "none";
+
+function buildCard(r) {
+  const bar = el("progress", { max: r.needed, value: 0 });
+  const labels = el("div", { class: "stat" });
+  const runs = el("div", { class: "stat" });
+  const force = el("input", { type: "checkbox" });
+  const go = el("button", { class: "primary" }, "Train");
+  const copy = el("button", {}, "Copy");
+  const cmd = el("code", {}, r.label_cmd);
+  copy.addEventListener("click", () => navigator.clipboard.writeText(r.label_cmd));
+  go.addEventListener("click", async () => {
+    $("#err").textContent = "";
+    try { await post("/api/tasks/train/start", { role: r.role, force: force.checked }); }
+    catch (e) { $("#err").textContent = e.message; }
+    tick();
+  });
+  const node = el("div", { class: "card" },
+    el("h2", {}, r.role),
+    el("p", {}, "Label examples in a terminal, then train."),
+    bar, labels, runs,
+    el("div", { class: "cmd" }, cmd, copy),
+    el("div", { class: "opts" }, el("label", {}, force, " Ignore minimum counts"), go));
+  return {
+    node,
+    update(x, busy) {
+      bar.max = x.needed; bar.value = Math.min(x.labels, x.needed);
+      labels.textContent = `${x.labels} of ${x.needed} labels needed (train + test)`;
+      runs.textContent = x.runs ? `Trained ${x.runs} time${x.runs > 1 ? "s" : ""}` : "Not trained yet";
+      go.disabled = busy;
+    },
+  };
+}
+
+async function loadTraining() {
+  const { roles } = await api("/api/training");
+  for (const r of roles) {
+    if (!cards.has(r.role)) { const c = buildCard(r); cards.set(r.role, c); $("#roles").append(c.node); }
+    cards.get(r.role).update(r, trainRunning);
+  }
+}
+
+async function tick() {
+  try {
+    pollLog($("#log")).catch(() => {});
+    const { train } = await api("/api/tasks");
+    const state = train?.state || "none";
+    trainRunning = state === "running";
+    setTag($("#trainTag"), state);
+    $("#trainLabel").textContent = train ? train.label : "";
+    $("#stop").hidden = !trainRunning;
+    $("#stop").disabled = Boolean(train?.stopping);
+    if (state !== lastState || trainRunning) await loadTraining();
+    lastState = state;
+  } catch {}
+}
+
+$("#stop").addEventListener("click", async () => {
+  try { await post("/api/tasks/train/stop"); } catch (e) { $("#err").textContent = e.message; }
+  tick();
+});
+$("#clearlog").addEventListener("click", () => $("#log").replaceChildren());
+
+loadTraining().catch(() => {});
+tick();
+setInterval(tick, 2000);
+</script>
+</body>
+</html>

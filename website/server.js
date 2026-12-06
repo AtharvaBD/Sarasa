@@ -8,7 +8,7 @@ const ROOT = path.resolve(__dirname, "..");
 const DATA = path.join(ROOT, "data");
 const RESUMES = path.join(DATA, "resumes");
 const OUTPUT = path.join(ROOT, "output_resume");
-const ADDLINK = path.join(__dirname, "addlink.py"); 
+const ADDLINK = path.join(__dirname, "addlink.py");
 const PYTHON = process.env.PYTHON || "python";
 const PORT = process.env.PORT || 3000;
 const NEEDED = { email_classifier: 120, job_extractor: 100, link_resolver: 60, resume_writer: 30 }; // train + test minimums
@@ -17,6 +17,28 @@ const safe = (id) => String(id).replace(/[^\w.-]/g, "_");
 const running = new Map(); // job id (or "_all") -> { state, message }
 
 const lines = (file) => { try { return fs.readFileSync(file, "utf8").split("\n").filter(Boolean); } catch { return []; } };
+
+// ---------- shared log (what the pages show) ----------
+const LOG_MAX = 1000;
+let logSeq = 0;
+const logBuf = [];
+function log(src, text) {
+  text = String(text).replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trim();
+  if (!text) return;
+  logBuf.push({ id: ++logSeq, t: Date.now(), src, text: text.slice(0, 500) });
+  if (logBuf.length > LOG_MAX) logBuf.shift();
+}
+// Split a stream into lines; progress bars that redraw with \r only keep their last state.
+function pipeLines(src, stream) {
+  let rest = "";
+  const lastPart = (s) => s.split("\r").filter(Boolean).pop() || "";
+  stream.on("data", (d) => {
+    const parts = (rest + d).split("\n");
+    rest = parts.pop().slice(-5000);
+    parts.forEach((l) => log(src, lastPart(l)));
+  });
+  stream.on("end", () => log(src, lastPart(rest)));
+}
 
 function python(args) {
   return new Promise((resolve, reject) =>
@@ -32,20 +54,68 @@ async function getJobs() {
   return cache.jobs;
 }
 
+// ---------- resume generation ----------
 function launch(key, args) {
   running.set(key, { state: "running" });
+  log("resume", `started: ${args.join(" ")}`);
   let err = "";
-  const p = spawn(PYTHON, ["-m", "resumegenerator.generator", ...args], { cwd: ROOT });
+  const p = spawn(PYTHON, ["-m", "resumegenerator.generator", ...args], { cwd: ROOT, env: { ...process.env, PYTHONUNBUFFERED: "1" } });
   p.stderr.on("data", (d) => (err += d));
-  p.on("error", (e) => running.set(key, { state: "error", message: e.message }));
-  p.on("close", (code) =>
-    code === 0 ? running.delete(key)
-               : running.set(key, { state: "error", message: err.trim().split("\n").slice(-2).join(" ") || `exit code ${code}` }));
+  pipeLines("resume", p.stdout);
+  pipeLines("resume", p.stderr);
+  p.on("error", (e) => { running.set(key, { state: "error", message: e.message }); log("resume", `error: ${e.message}`); });
+  p.on("close", (code) => {
+    if (code === 0) { running.delete(key); log("resume", "finished"); }
+    else {
+      running.set(key, { state: "error", message: err.trim().split("\n").slice(-2).join(" ") || `exit code ${code}` });
+      log("resume", `failed (exit ${code})`);
+    }
+  });
 }
 
+// ---------- background tasks: poller, scraper, training ----------
+const tasks = new Map(); // name -> { state, label, cmd, startedAt, endedAt, stopping, proc }
+const isRunning = (name) => tasks.get(name)?.state === "running";
+const info = (t) => t && { state: t.state, label: t.label, cmd: t.cmd, startedAt: t.startedAt, endedAt: t.endedAt, stopping: t.stopping };
+
+function startTask(name, label, args) {
+  const p = spawn(PYTHON, args, { cwd: ROOT, detached: true, env: { ...process.env, PYTHONUNBUFFERED: "1" } });
+  const t = { state: "running", label, cmd: "python " + args.join(" "), startedAt: Date.now(), stopping: false, proc: p };
+  tasks.set(name, t);
+  log(name, `started: ${t.cmd}`);
+  pipeLines(name, p.stdout);
+  pipeLines(name, p.stderr);
+  p.on("error", (e) => { t.state = "error"; t.endedAt = Date.now(); log(name, `could not start: ${e.message}`); });
+  p.on("close", (code, sig) => {
+    if (t.state === "error") return;
+    t.endedAt = Date.now();
+    t.state = t.stopping ? "stopped" : code === 0 ? "finished" : "error";
+    log(name, `${t.state} (${sig || "exit " + code})`);
+  });
+}
+
+function killGroup(t, sig) { try { process.kill(-t.proc.pid, sig); } catch {} }
+
+function stopTask(name) {
+  const t = tasks.get(name);
+  if (!t || t.state !== "running") return false;
+  t.stopping = true;
+  log(name, "stopping...");
+  killGroup(t, "SIGTERM");
+  setTimeout(() => { if (t.state === "running") killGroup(t, "SIGKILL"); }, 10000);
+  return true;
+}
+
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, () => { for (const t of tasks.values()) if (t.state === "running") killGroup(t, "SIGTERM"); process.exit(0); });
+}
+
+const posInt = (v, max = 1000) => { const n = Number(v); return Number.isInteger(n) && n > 0 && n <= max ? n : null; };
+
+// ---------- app ----------
 const app = express();
 
-// Block cross-site POSTs: a page on another site must not be able to start resume runs.
+// Block cross-site POSTs: a page on another site must not be able to start runs.
 app.use((req, res, next) => {
   if (req.method === "POST") {
     const origin = req.get("origin");
@@ -53,7 +123,7 @@ app.use((req, res, next) => {
   }
   next();
 });
-
+app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
 
 app.get("/api/jobs", async (req, res) => {
@@ -67,26 +137,65 @@ app.get("/api/jobs", async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.get("/api/status", async (req, res) => {
-  try {
-    const jobs = await getJobs();
-    const eligible = jobs.filter((j) => j._eligible).length;
-    const made = fs.existsSync(RESUMES) ? fs.readdirSync(RESUMES).filter((f) => f.endsWith(".json")).length : 0;
-    const roles = Object.entries(NEEDED).map(([role, needed]) => {
-      const dir = path.join(DATA, "training", role);
-      return { role, needed, labels: lines(path.join(dir, "labels.jsonl")).length, runs: lines(path.join(dir, "runs.jsonl")).length };
-    });
-    const labelled = roles.filter((r) => r.labels >= r.needed).length;
-    const trained = roles.filter((r) => r.runs > 0).length;
-    const steps = [
-      { title: "Collect", detail: `${jobs.length} jobs saved`, done: jobs.length > 0 },
-      { title: "Label", detail: `${labelled} of ${roles.length} models have enough labels`, done: labelled === roles.length },
-      { title: "Train", detail: `${trained} of ${roles.length} models trained`, done: trained === roles.length },
-      { title: "Write resumes", detail: `${made} made, ${eligible} jobs ready`, done: eligible > 0 && made >= eligible },
-    ];
-    const first = steps.findIndex((s) => !s.done);
-    res.json({ steps, current: first === -1 ? steps.length - 1 : first, roles });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+app.get("/api/log", (req, res) => {
+  const since = Number(req.query.since) || 0;
+  const reset = since > logSeq; // server restarted
+  res.json({ lines: reset ? logBuf : logBuf.filter((l) => l.id > since), last: logSeq, reset });
+});
+
+app.get("/api/tasks", (req, res) => {
+  res.json({ poller: info(tasks.get("poller")), scraper: info(tasks.get("scraper")), train: info(tasks.get("train")) });
+});
+
+app.post("/api/tasks/:name/start", (req, res) => {
+  const name = req.params.name, b = req.body || {};
+  if (!["poller", "scraper", "train"].includes(name)) return res.status(404).json({ error: "Unknown task" });
+  if (isRunning(name)) return res.status(409).json({ error: "Already running" });
+
+  let args, label;
+  if (name === "poller") {
+    if (isRunning("train")) return res.status(409).json({ error: "Training is running. Stop it before starting the poller." });
+    args = ["-m", "poller.gmailpoller"];
+    if (b.once) args.push("--once");
+    if (b.dry) args.push("--dry-run");
+    const n = posInt(b.limit); if (n) args.push("--limit", String(n));
+    label = "Poller";
+  } else if (name === "scraper") {
+    args = ["-m", "scraper.run"];
+    if (b.dry) args.push("--dry-run");
+    const n = posInt(b.limit); if (n) args.push("--limit", String(n));
+    if (b.company) {
+      if (!/^[\w .&-]{1,60}$/.test(String(b.company))) return res.status(400).json({ error: "Bad company name" });
+      args.push("--company", String(b.company));
+    }
+    label = "Scraper";
+  } else {
+    if (!(b.role in NEEDED)) return res.status(400).json({ error: "Unknown model role" });
+    if (isRunning("poller")) return res.status(409).json({ error: "The poller is running. Stop it before training." });
+    args = ["-m", `llm.trainers.${b.role}.train`];
+    if (b.force) args.push("--force");
+    label = `Training ${b.role}`;
+  }
+  startTask(name, label, args);
+  res.status(202).json({ started: name });
+});
+
+app.post("/api/tasks/:name/stop", (req, res) => {
+  if (!stopTask(req.params.name)) return res.status(409).json({ error: "Not running" });
+  res.json({ stopping: req.params.name });
+});
+
+app.get("/api/training", (req, res) => {
+  const roles = Object.entries(NEEDED).map(([role, needed]) => {
+    const dir = path.join(DATA, "training", role);
+    return {
+      role, needed,
+      labels: lines(path.join(dir, "labels.jsonl")).length,
+      runs: lines(path.join(dir, "runs.jsonl")).length,
+      label_cmd: `python -m llm.trainers.${role}.live`,
+    };
+  });
+  res.json({ roles });
 });
 
 app.get("/api/resume/:id", (req, res) => {
@@ -120,15 +229,21 @@ app.post("/api/generate-all", (req, res) => {
 });
 
 // Add one job by link: the Python side fetches the page, asks the model if it is a job, and saves it.
-app.post("/api/add-link", express.json(), async (req, res) => {
+app.post("/api/add-link", async (req, res) => {
   const url = String((req.body || {}).url || "").trim();
   if (!/^https?:\/\/\S+$/i.test(url)) return res.status(400).json({ error: "Enter a full link starting with http:// or https://" });
+  log("add-link", `reading ${url}`);
   try {
     const out = await python([ADDLINK, url]);
     const last = out.trim().split("\n").filter(Boolean).pop() || "{}";
+    const result = JSON.parse(last);
     cache.at = 0;                                  // so the new job shows up right away
-    res.json(JSON.parse(last));
-  } catch (e) { res.status(500).json({ error: e.message }); }
+    log("add-link", result.ok ? `added ${result.job.company} - ${result.job.title}` : `not added: ${result.reason}`);
+    res.json(result);
+  } catch (e) {
+    log("add-link", `failed: ${e.message}`);
+    res.status(500).json({ error: e.message });
+  }
 });
 
 app.listen(PORT, "127.0.0.1", () => console.log(`sarasa website: http://localhost:${PORT}`));

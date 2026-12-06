@@ -36,18 +36,20 @@ def final_url(url):
 
 
 def show(inp, guess):
+    links = inp.get("links") or []
     live.show(f"[{inp['kind']}]\n{inp['meta']}\n\n{inp['text'][:1500]}\n")
     picked = {j.get("link_index", -1) for j in (guess or {}).get("jobs", [])}
-    for i, link in enumerate(inp["links"]):
+    for i, link in enumerate(links):
         mark = "*" if i in picked else " "
         live.show(f"{mark}[{i}] {link['url'][:120]}  {link.get('text', '')[:50]}")
     # Only resolve links the guess picked (the ones the extractor would follow anyway)
     for i in sorted(picked):
-        if 0 <= i < len(inp["links"]):
-            live.show(f"   [{i}] resolves to: {final_url(inp['links'][i]['url'])}")
+        if 0 <= i < len(links):
+            live.show(f"   [{i}] resolves to: {final_url(links[i]['url'])}")
     live.show("\nGUESS:\n" + json.dumps(guess, indent=2, ensure_ascii=False))
     live.show('\n(to fix the link: set "link_index" to the number above, '
               'or paste the URL, e.g. the final WayUp one)')
+
 
 
 def correct(key, inp, guess):
@@ -73,6 +75,7 @@ def to_index(value, links):
 
 
 def check(answer, inp):
+    links = inp.get("links") or []
     jobs = answer.get("jobs") if isinstance(answer, dict) else None
     if not isinstance(jobs, list) or not all(isinstance(j, dict) for j in jobs):
         raise ValueError('expected {"jobs": [ {...}, ... ]}')
@@ -86,9 +89,9 @@ def check(answer, inp):
             value = job.get(name)
             value = EMPTY[p["type"]] if value is None else value
             if name == "link_index":
-                value = to_index(value, inp["links"])
-                if not (isinstance(value, int) and -1 <= value < len(inp["links"])):
-                    raise ValueError(f"link_index must be -1..{len(inp['links']) - 1}")
+                value = to_index(value, links)
+                if not (isinstance(value, int) and -1 <= value < len(links)):
+                    raise ValueError(f"link_index must be -1..{len(links) - 1}")
             if type(value) is not TYPES[p["type"]]:
                 raise ValueError(f"{name} must be of type {p['type']}")
             row[name] = value
