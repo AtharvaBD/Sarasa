@@ -1,5 +1,5 @@
-"""The per-email chain the poller calls: classify -> extract (-> follow links) -> save."""
-from poller import classifier, extractor, llm_client, progress
+"""The per-email chain the poller calls: classify -> extract (-> follow links) -> save -> rank."""
+from poller import classifier, extractor, llm_client, progress, ranker
 
 DRY_RUN = False   # set by the poller's --dry-run flag
 
@@ -13,6 +13,17 @@ def handle(email):
         llm_client.context.clear()
 
 
+def _rank_new():
+    """Ranking is a bonus step: if it fails, the email still counts as handled."""
+    try:
+        with progress.stage("rank"):
+            n = ranker.rank_new()
+        if n:
+            print(f"   [ranked {n} new job{'s' if n != 1 else ''}]")
+    except Exception as e:
+        print(f"   [rank skipped: {e}]")
+
+
 def _handle(email):
     with progress.stage("classify"):
         result = classifier.classify(email)
@@ -24,4 +35,6 @@ def _handle(email):
         with progress.stage("extract"):
             jobs = extractor.extract(email)
         extractor.save(jobs, DRY_RUN)
+        if not DRY_RUN:
+            _rank_new()
     return result["label"]

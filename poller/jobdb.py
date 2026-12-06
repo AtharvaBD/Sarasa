@@ -2,7 +2,8 @@
 
 Usage (from sarasa/):
     python -m poller.jobdb init
-    python -m poller.jobdb list
+    python -m poller.jobdb list [rank]
+    python -m poller.jobdb unranked
     python -m poller.jobdb count
     python -m poller.jobdb export out.csv
     python -m poller.jobdb applied <id> 1|0
@@ -43,6 +44,15 @@ COLUMNS = {
     "source_email_id":      "TEXT",
     "first_seen":           "TEXT",   # when we saw the posting (UTC ISO)
     "applied_at":           "TEXT",   # date you marked it applied, or NULL
+    # ranking (filled by poller/ranker.py)
+    "job_rank":             "INTEGER",  # 1-5, 5 = best fit; NULL = not ranked yet
+    "rank_score":           "REAL",     # raw similarity score behind the rank
+    "rank_reason":          "TEXT",     # short explanation
+    "ranked_at":            "TEXT",     # UTC ISO
+    # generated resume (filled by resumegenerator); paths relative to the project root
+    "resume_path":          "TEXT",
+    "cover_letter_path":    "TEXT",
+    "resume_generated_at":  "TEXT",     # UTC ISO
 }
 LIST_FIELDS = {"responsibilities", "requirements", "keywords",
                "preferred_skills", "required_skills"}
@@ -114,16 +124,17 @@ def mark_processed(email_id, classification, thread_id=None, path=DB_PATH):
 
 # ---------- jobs ----------
 
-def add_job(job, path=DB_PATH):
-    """Insert one job from a dict of COLUMNS fields. Returns True if added, False if duplicate.
+def add_job_id(job, path=DB_PATH):
+    """Insert one job from a dict of COLUMNS fields.
 
-    Needs 'company' and 'job_title'. Unknown keys are ignored. List fields may be
-    Python lists (stored as JSON).
+    Returns the new job's id if added, or None if it was a duplicate or lacked a
+    company/title. Unknown keys are ignored. List fields may be Python lists
+    (stored as JSON).
     """
     company = (job.get("company") or "").strip()
     title = (job.get("job_title") or "").strip()
     if not company or not title:
-        return False
+        return None
 
     row = {}
     for name in COLUMNS:
@@ -141,12 +152,30 @@ def add_job(job, path=DB_PATH):
     with connect(path) as conn:
         cur = conn.execute(f"INSERT OR IGNORE INTO jobs ({names}) VALUES ({marks})",
                            list(row.values()))
-        return cur.rowcount == 1
+        return cur.lastrowid if cur.rowcount == 1 else None
 
 
-def list_jobs(path=DB_PATH):
+def add_job(job, path=DB_PATH):
+    """Same as add_job_id, but returns True if added and False if duplicate or invalid."""
+    return add_job_id(job, path) is not None
+
+_ORDERS = {
+    "new":  "first_seen DESC",
+    "rank": "job_rank IS NULL, job_rank DESC, rank_score DESC, first_seen DESC",
+}
+
+def list_jobs(path=DB_PATH, order="new"):
+    """order: 'new' (newest first, default) or 'rank' (best rank first, unranked last)."""
+    sql = f"SELECT * FROM jobs ORDER BY {_ORDERS.get(order, _ORDERS['new'])}"
     with connect(path) as conn:
-        return conn.execute("SELECT * FROM jobs ORDER BY first_seen DESC").fetchall()
+        return conn.execute(sql).fetchall()
+
+
+def unranked_jobs(path=DB_PATH):
+    with connect(path) as conn:
+        return conn.execute(
+            "SELECT * FROM jobs WHERE job_rank IS NULL ORDER BY first_seen"
+        ).fetchall()
 
 
 def get_job(job_id, path=DB_PATH):
@@ -165,6 +194,27 @@ def set_applied(job_id, applied=True, path=DB_PATH):
                      (datetime.now().date().isoformat() if applied else None, job_id))
 
 
+def set_rank(job_id, rank, score=None, reason=None, path=DB_PATH):
+    """Save a 1-5 rank (clamped), the raw score and a short reason."""
+    rank = max(1, min(5, int(rank)))
+    with connect(path) as conn:
+        conn.execute(
+            "UPDATE jobs SET job_rank = ?, rank_score = ?, rank_reason = ?, ranked_at = ? "
+            "WHERE id = ?",
+            (rank, score, (reason or "")[:300] or None, _now(), job_id),
+        )
+
+
+def set_resume(job_id, resume_path, cover_letter_path=None, path=DB_PATH):
+    """Record where a job's generated files are (use paths relative to the project root)."""
+    with connect(path) as conn:
+        conn.execute(
+            "UPDATE jobs SET resume_path = ?, cover_letter_path = ?, resume_generated_at = ? "
+            "WHERE id = ?",
+            (resume_path, cover_letter_path, _now(), job_id),
+        )
+
+
 def export_csv(out_path, path=DB_PATH):
     rows = list_jobs(path)
     with open(out_path, "w", newline="", encoding="utf-8") as f:
@@ -180,8 +230,10 @@ def _print(rows):
         print("(no rows)")
         return
     for r in rows:
-        print(f"#{r['id']:<4} {(r['first_seen'] or '-')[:10]} | {r['company'][:24]:<24} | "
-              f"{r['job_title'][:40]}\n        {r['link'] or '(no link)'}")
+        rank = f"{r['job_rank']}/5" if r["job_rank"] else " - "
+        resume = " [resume]" if r["resume_path"] else ""
+        print(f"#{r['id']:<4} {rank:<4} {(r['first_seen'] or '-')[:10]} | {r['company'][:24]:<24} | "
+              f"{r['job_title'][:40]}{resume}\n        {r['link'] or '(no link)'}")
 
 
 if __name__ == "__main__":
@@ -190,7 +242,9 @@ if __name__ == "__main__":
     if cmd == "init":
         print(f"Initialized {DB_PATH}")
     elif cmd == "list":
-        _print(list_jobs())
+        _print(list_jobs(order="rank" if "rank" in sys.argv[2:] else "new"))
+    elif cmd == "unranked":
+        _print(unranked_jobs())
     elif cmd == "count":
         print(count_jobs())
     elif cmd == "export":
