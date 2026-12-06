@@ -48,7 +48,7 @@
 <script src="common.js"></script>
 <script>
 let jobs = [], batch = null, openId = null, tickN = 0, wasBusy = false;
-let sort = { key: "id", dir: "descending" };
+let sort = { key: "resume", dir: "ascending" };   // resumes already made first
 
 // ---------- task cards (poller, scraper) ----------
 const cardUpdaters = {};
@@ -118,7 +118,7 @@ function compare(a, b) {
   if (y == null && x != null) return -1;
   let r = typeof x === "number" ? x - y : collator.compare(String(x ?? ""), String(y ?? ""));
   if (r) return r * dir;
-  return Number(b.id) - Number(a.id);             // ties: newest first
+  return ((b.rank ?? -1) - (a.rank ?? -1)) || (Number(b.id) - Number(a.id));   // ties: best rank, then newest
 }
 
 function renderHead() {

@@ -87,6 +87,7 @@ function startTask(name, label, args) {
   pipeLines(name, p.stderr);
   p.on("error", (e) => { t.state = "error"; t.endedAt = Date.now(); log(name, `could not start: ${e.message}`); });
   p.on("close", (code, sig) => {
+    cache.at = 0;                                   // jobs may have changed (added, ranked, removed)
     if (t.state === "error") return;
     t.endedAt = Date.now();
     t.state = t.stopping ? "stopped" : code === 0 ? "finished" : "error";

@@ -73,8 +73,13 @@ function card(f) {
   ];
   if (f.suggestion) kids.push(el("div", { class: "stat" }, "Unsure draft: " + f.suggestion + " ",
     el("button", { onclick: () => { ctl.value = f.suggestion; ctl.dispatchEvent(new Event("input", { bubbles: true })); } }, "Use draft")));
-  if (f.type !== "file" && ["ask", "failed", "check", "blank"].includes(f.state)) kids.push(el("label", { class: "stat" },
-    el("input", { type: "checkbox", onchange: (e) => (e.target.checked ? remember.add(f.id) : remember.delete(f.id)) }), " Remember this answer for next time"));
+  if (f.type !== "file" && ["ask", "failed", "check", "blank", "review"].includes(f.state)) {
+    const on = f.type !== "textarea";
+    if (on) remember.add(f.id);
+    kids.push(el("label", { class: "stat" },
+      el("input", { type: "checkbox", checked: on, onchange: (e) => (e.target.checked ? remember.add(f.id) : remember.delete(f.id)) }),
+      " Remember this answer (similar wording will reuse it)"));
+  }
   return el("div", { class: "field " + f.state }, ...kids);
 }
 
@@ -86,10 +91,12 @@ const GROUPS = [
 ];
 
 function render() {
+  remember.clear();
   const s = sess;
   $("#what").textContent = s ? `${s.company} - ${s.title}` : `Job ${jobId}`;
   $("#msg").textContent = s ? s.message : "Press Open and fill to start.";
-  const tag = { scanning: ["Reading", "run"], needs_input: ["Needs you", "bad"], ready: ["Ready to review", "ok"], closed: ["Closed", "idle"] }[s?.status] || ["Not started", "idle"];
+  const tag = { scanning: ["Working", "run"], needs_input: ["Needs you", "bad"], ready: ["Ready to review", "ok"],
+                removed: ["Removed (closed)", "idle"], closed: ["Closed", "idle"] }[s?.status] || ["Not started", "idle"];
   $("#tag").textContent = tag[0]; $("#tag").className = "tag " + tag[1];
   const box = $("#groups");
   box.replaceChildren();
@@ -97,7 +104,6 @@ function render() {
     const list = (s?.fields || []).filter(test);
     if (list.length) box.append(el("h2", { class: "section" }, `${title} (${list.length})`), ...list.map(card));
   }
-  remember.clear();
 }
 
 async function tick() {

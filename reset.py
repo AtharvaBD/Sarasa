@@ -96,6 +96,12 @@ def build_categories():
         dict(key="profile", title="Your profile (systemdata/profile.json)", danger=True,
              paths=[SYS / "profile.json"],
              note="The only source of facts for resumes and ranking. It cannot be regenerated."),
+        dict(key="logins", title="Saved site logins (logins.json)", danger=True,
+             paths=[SYS / "logins.json"],
+             note="Plain-text passwords for job sites. You would have to add them again."),
+        dict(key="answers", title="Saved application answers (answers.json)", danger=True,
+             paths=[SYS / "answers.json", SYS / "answers_vec.json"],
+             note="Answers you typed to application questions. They cannot be regenerated."),        
     ]
     for c in cats:
         c["paths"] = [p for p in dict.fromkeys(c["paths"]) if p.exists() or p.is_symlink()]
