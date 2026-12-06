@@ -215,6 +215,15 @@ def set_resume(job_id, resume_path, cover_letter_path=None, generated_at=None, p
             (resume_path, cover_letter_path, generated_at or _now(), job_id),
         )
 
+def clear_resume(job_id, path=DB_PATH):
+    """Forget a job's generated files: all three resume columns back to NULL."""
+    with connect(path) as conn:
+        conn.execute(
+            "UPDATE jobs SET resume_path = NULL, cover_letter_path = NULL, "
+            "resume_generated_at = NULL WHERE id = ?",
+            (job_id,),
+        )
+
 
 def export_csv(out_path, path=DB_PATH):
     rows = list_jobs(path)

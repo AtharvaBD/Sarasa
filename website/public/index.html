@@ -142,9 +142,15 @@ function row(j) {
     el("td", {}, el("span", { class: "tag " + (j._eligible ? "ok" : "no"), title: j._reason }, j._eligible ? "Ready" : "Thin")),
     el("td", {}, j.deadline || "None listed"),
     el("td", { title: j.resume_error || "" }, label[j.resume]),
-    el("td", {}, el("button", { disabled: j.resume === "running", onclick: (e) => { e.stopPropagation(); generate(j); } },
-      j.resume === "done" ? "Write again" : "Write resume"),
-      " ", el("a", { href: `apply.html?job=${encodeURIComponent(j.id)}`, onclick: (e) => e.stopPropagation() }, "Apply")));
+    el("td", {},
+      el("button", { disabled: j.resume === "running", onclick: (e) => { e.stopPropagation(); generate(j); } },
+        j.resume === "done" ? "Write again" : "Write resume"),
+      " ",
+      j.resume === "done"
+        ? el("button", { class: "danger", onclick: (e) => { e.stopPropagation(); removeResume(j); } }, "Delete")
+        : null,
+      " ",
+      el("a", { href: `apply.html?job=${encodeURIComponent(j.id)}`, onclick: (e) => e.stopPropagation() }, "Apply")));
 }
 
 function renderJobs() {
@@ -178,6 +184,12 @@ async function generate(j) {
   loadJobs();
 }
 
+async function removeResume(j) {
+  if (!confirm(`Delete the resume for ${j.company} - ${j.title}?\n\nThis removes the PDFs, the saved resume data, and its paths in the database.`)) return;
+  try { await post(`/api/resume/${encodeURIComponent(j.id)}/delete`); } catch (e) { alert(e.message); }
+  loadJobs();
+}
+
 // ---------- side panel ----------
 const sec = (title, ...kids) => el("div", {}, el("h3", {}, title), ...kids);
 
@@ -203,7 +215,8 @@ async function refreshPanel() {
         el("button", { class: "primary", onclick: () => window.open(`/api/pdf/${encodeURIComponent(j.id)}`) }, "Open PDF"),
         d.files?.cover_letter ? el("button", { onclick: () => window.open(`/api/pdf/${encodeURIComponent(j.id)}?cover=1`) }, "Cover letter PDF") : null,
         el("button", { onclick: () => navigator.clipboard.writeText(d.markdown) }, "Copy as Markdown"),
-        el("button", { disabled: j.resume === "running", onclick: () => generate(j) }, "Write again")),
+        el("button", { disabled: j.resume === "running", onclick: () => generate(j) }, "Write again"),
+        el("button", { class: "danger", disabled: j.resume === "running", onclick: () => removeResume(j) }, "Delete resume")),
       ...(d.problems.length ? [sec("Check before using", ...d.problems.map((x) => el("div", { class: "warn" }, x)))] : []),
       sec("Summary", el("p", {}, r.summary || "")),
       sec("Skills", ...(r.skills || []).map((s) => el("p", {}, el("b", {}, s.category + ": "), (s.items || []).join(", ")))),

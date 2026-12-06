@@ -4,6 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const { spawn, execFile } = require("child_process");
 
+const CLEARRESUME = path.join(__dirname, "clearresume.py");
 const ROOT = path.resolve(__dirname, "..");
 const DATA = path.join(ROOT, "data");
 const RESUMES = path.join(DATA, "resumes");
@@ -235,6 +236,29 @@ app.post("/api/generate-all", (req, res) => {
   launch("_all", ["--auto"]);
   res.status(202).json({ started: "all" });
 });
+
+// Delete a job's resume: clear the db fields, then remove the PDFs and saved data.
+app.post("/api/resume/:id/delete", async (req, res) => {
+  const id = req.params.id;
+  if (!/^\d+$/.test(id)) return res.status(400).json({ error: "Bad job id" });
+  if (running.get(id)?.state === "running" || running.get("_all")?.state === "running")
+    return res.status(409).json({ error: "A resume is being written. Wait for it to finish." });
+  try {
+    await python([CLEARRESUME, id]);               // db first: if this fails, nothing is deleted
+    const removed = [];
+    const rm = (f) => { try { fs.unlinkSync(f); removed.push(path.basename(f)); } catch {} };
+    rm(path.join(RESUMES, id + ".json"));
+    rm(path.join(RESUMES, id + ".md"));
+    if (fs.existsSync(OUTPUT))
+      for (const n of fs.readdirSync(OUTPUT))
+        if (n.startsWith(id + "_") && n.endsWith(".pdf")) rm(path.join(OUTPUT, n));   // resume + cover letter
+    running.delete(id);                            // also clears an old "Failed" state
+    cache.at = 0;
+    log("resume", `deleted resume for job ${id} (${removed.length} file(s))`);
+    res.json({ ok: true, removed });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 
 // Add one job by link: the Python side fetches the page, asks the model if it is a job, and saves it.
 app.post("/api/add-link", async (req, res) => {
