@@ -1,11 +1,13 @@
 # sarasa
 
 Reads your Gmail, finds job opportunities with local LLMs (Ollama), follows links to the
-real job description, and saves each job to a SQLite database. You can label the models'
-guesses and fine-tune a separate model for each job. Gmail access is read-only.
+real job description, and saves each job to a SQLite database. Each saved job gets a 1-5 fit
+rank against your profile. You can label the models' guesses and fine-tune a separate model
+for each job. Gmail access is read-only.
 
 A second tool, `resumegenerator`, turns each saved job into a tailored one-page resume PDF
-from your own master profile, and writes a cover letter when the posting asks for one.
+from your own master profile, and writes a cover letter when the posting asks for one. The
+location of every generated resume is saved in the database.
 
 ## How it works
 
@@ -22,7 +24,7 @@ Gmail -> poller (one email at a time)
         link resolver (browser) -> page -> extractor again (max 2 hops) -> save
                                                                             |
                                                                             v
-                                                       ranker -> 1-5 rank saved with the job
+                                                     ranker -> 1-5 rank saved with the job
 
 Training:  poller logs model calls -> live trainer (you label) -> LoRA training
            -> compare on test set -> switch only if the new model wins
@@ -30,6 +32,7 @@ Training:  poller logs model calls -> live trainer (you label) -> LoRA training
 Resumes:   jobs table -> validity check -> resume_writer model (JSON answer)
            -> guard (warnings) -> assemble (profile facts only) -> fill the page
            -> resume PDF (+ cover letter PDF) and .json / .md for the website
+           -> paths saved in the jobs table
 ```
 
 ## Layout
@@ -40,15 +43,15 @@ poller/
   config.json       all settings
   config.py         loads settings, resolves paths
   gmailpoller.py    entry point: Gmail auth, fetching, cursor
-  pipeline.py       classify -> extract -> save
+  pipeline.py       classify -> extract -> save -> rank
   classifier.py     email labels and verdict log
   extractor.py      job fields, link following
   linkresolver.py   Playwright browser, finds the posting page
+  ranker.py         ranks each job 1-5 against your profile (embeddings, no text generated)
   llm_client.py     model calls and the call log
   jobdb.py          SQLite storage and small CLI
   progress.py       progress bar, stage timings, ETA
   prompts/          classifier.txt, extractor.txt, link_picker.txt
-  ranker.py         ranks each job 1-5 against your profile (embeddings, no text generated)
 llm/
   setup.py          starts Ollama and downloads the configured models
   models/<role>/    spec.json: base model and training settings
@@ -56,10 +59,13 @@ llm/
   trainers/<role>/  live.py (labeling) and train.py (model input, scoring)
 resumegenerator/
   generator.py      entry point: picks jobs, generates, prints progress
-  core.py           model input, model call, checks, assembling, saving files
+  core.py           model input, model call, checks, assembling, saving files and db paths
   jobs.py           reads jobs through poller.jobdb, decides which deserve a resume
   pdf.py            draws the one-page resume and the cover letter (reportlab)
+  backfill.py       records the paths of resumes made before the db tracked them
   prompts/          resume_writer.txt
+website/
+  addlink.py        adds one job from a URL and ranks it
 debug/              offline checks
 data/               database, logs, training data, adapters, resumes (gitignored)
 systemdata/         credentials, token, browser profile, profile.json (gitignored)
@@ -70,7 +76,8 @@ The roles are `email_classifier`, `job_extractor`, `link_resolver` and `resume_w
 The first three work on emails. `resume_writer` works on jobs already in the database and has
 its own entry point (see "Making resumes"). Its trainer files live in
 `llm/trainers/resume_writer/` and build the model input with `core.messages`, so generating,
-labeling and training all see the same prompt.
+labeling and training all see the same prompt. The ranker is not a trained role: it uses a
+small embedding model and has nothing to label or train (see "Ranking jobs").
 
 ## Setup
 
@@ -98,6 +105,7 @@ Run everything from `~/sarasa`. First make sure Ollama is up and the models are 
 
 ```bash
 python -m llm.setup
+ollama pull nomic-embed-text    # the ranker's embedding model
 ```
 
 On the first poller run, a Google sign-in URL is printed. Open it in your Windows browser.
@@ -118,7 +126,7 @@ python -m poller.gmailpoller                              # keep polling (every 
 | Flag | Effect |
 |---|---|
 | `--once` | poll one time and exit |
-| `--dry-run` | saves no jobs, processed marks or cursor (still writes both model logs) |
+| `--dry-run` | saves no jobs, ranks, processed marks or cursor (still writes both model logs) |
 | `--limit N` | handle at most N emails per cycle |
 | `--backfill-days N` | how far back the first run looks (default 14) |
 | `--interval N` | seconds between polls |
@@ -141,7 +149,10 @@ The link adder:
 - Uses the existing `email_classifier` model to categorize the posting.
 - Uses the existing `job_extractor` model to extract job details, skills, responsibilities, and requirements.
 - Validates the extracted job and checks for duplicates before saving it to the SQLite database.
-- Returns a JSON result indicating whether the job was saved and whether it is ready for resume generation.
+- Ranks the saved job right away (see "Ranking jobs"). If ranking fails, the job is still saved and
+  `python -m poller.ranker` catches up later.
+- Returns a JSON result indicating whether the job was saved, whether it is ready for resume
+  generation, and its `rank` (1-5, or `null` if ranking failed).
 
 Manual URL submissions use the same configured classifier and extractor as Gmail submissions. They do not require separate models.
 
@@ -153,14 +164,44 @@ python website/addlink.py "https://apply.workable.com/company/j/JOB_ID"
 
 The command prints one JSON line indicating success or failure.
 
+## Ranking jobs
+
+`poller/ranker.py` gives every saved job a 1-5 fit rank (5 is best). It uses embeddings: a
+small local model turns text into numbers that capture meaning, and closeness between two
+texts is the score. It generates no text and needs no GPU.
+
+Setup: `ollama pull nomic-embed-text`. Ranking needs `systemdata/profile.json`.
+
+```bash
+python -m poller.ranker              # rank every job with no rank yet
+python -m poller.ranker --all        # re-rank everything
+python -m poller.ranker --job 42     # rank one job
+python -m poller.ranker --scores     # print raw scores, save nothing (use this to calibrate)
+python -m poller.jobdb list rank     # best rank first
+```
+
+How the score is built:
+- Each skill group, role and project in the profile is embedded separately. The job's fit is the
+  average of its best `top_k` matches (default 3).
+- Each interest in the profile is embedded separately. The job gets the score of its
+  best-matching interest, and the final score is
+  `(1 - interest_weight) * fit + interest_weight * interest` (default weight 0.25). With no
+  interests listed, only fit is used. Short, specific phrases work best ("robotics",
+  "brain-computer interfaces").
+- Postings that are not internships or co-ops lose `fulltime_penalty` (default 0.08).
+- Four `thresholds` turn the score into ranks 1-5. Embedding scores have no fixed scale, so
+  calibrate them with `--scores` on your own jobs.
+- `job_rank`, `rank_score`, `rank_reason` and `ranked_at` are saved in the db. The reason names
+  the closest profile entries and the matched interest.
+
+The poller and `addlink.py` rank new jobs right after saving them. If ranking fails (for example
+Ollama is down), the email or link still counts as handled and `python -m poller.ranker` picks
+the job up later.
 
 ## Making resumes
 
 `resumegenerator` reads the jobs the poller saved and writes one resume per job. It never
 talks to Gmail, so it can run any time Ollama is up.
-
-   `interests` is also read by the ranker: write short, specific phrases such as
-   "robotics" or "brain-computer interfaces".
 
 ### Setup
 1. Create `systemdata/profile.json` from your resume. This is the only source of facts the
@@ -184,6 +225,7 @@ talks to Gmail, so it can run any time Ollama is up.
    `contact` values are joined with ` | ` into the header line. Education, certifications and
    awards are copied as they are. The model only tailors the summary, skills, experience and
    projects. If a role's `dates` end in "Present", its bullets stay in present tense.
+   `interests` is used by the resume writer for the summary and by the ranker to score jobs.
 2. Add a `resume_writer` section to `poller/config.json` (the generator exits with a message
    if `model` is missing):
 
@@ -199,23 +241,27 @@ talks to Gmail, so it can run any time Ollama is up.
 python -m resumegenerator.generator --auto --limit 5   # every valid job without a resume yet
 python -m resumegenerator.generator --job 42           # one job, skips the validity check
 python -m resumegenerator.generator --job 42 --dry-run # print the resume, save nothing
+python -m resumegenerator.backfill                     # record paths of resumes made earlier
 ```
 
 Use exactly one of `--auto` or `--job`.
 
+If you already have resumes from before the db tracked them, run `backfill` once before the
+first `--auto`; otherwise `--auto` regenerates them.
+
 | Flag | Effect |
 |---|---|
-| `--auto` | go through all jobs that pass the validity check and have no `data/resumes/<id>.json` yet |
+| `--auto` | go through all jobs that pass the validity check and have no resume yet (no `resume_path` in the db, or the PDF is missing) |
 | `--job ID` | generate for this job id, even if it would fail the check |
 | `--limit N` | with `--auto`: at most N jobs |
 | `--force` | with `--auto`: redo jobs that already have a resume |
-| `--dry-run` | print the resume as markdown; saves no files and logs no model call |
+| `--dry-run` | print the resume as markdown; saves no files, writes nothing to the db and logs no model call |
 
 A job passes the validity check when it has a real company (not Handshake, LinkedIn, Indeed,
 Glassdoor or ZipRecruiter) and a title, at least two of description / responsibilities /
 requirements-or-skills, and at least `min_chars` characters of text between them.
 `python -m resumegenerator.jobs` prints every job as JSON with `_eligible` and `_reason`
-fields (the website uses this).
+fields, plus `rank` and `resume_path` (the website uses this).
 
 If Ollama is unavailable the run stops with a hint. A job whose input is too long or whose
 answer is unusable is reported as failed and the run moves on. The exit code is 1 only when
@@ -228,6 +274,10 @@ answer is unusable is reported as failed and the run moves on. The exit code is 
 - `data/resumes/<id>.json` and `.md`: the same resume as data and markdown, plus the model name,
   time, warnings and `suggestions` (skills or projects the job wants that your profile lacks,
   and strengths worth highlighting). Suggestions are never put on the resume.
+- The jobs table records `resume_path`, `cover_letter_path` and `resume_generated_at` once the
+  files are written. Paths are relative to the project root. A rerun without a cover letter
+  clears the old cover letter path. `python -m resumegenerator.backfill` fills these in for
+  resumes generated before the db tracked them.
 
 ### How it stays truthful
 The model answers in JSON and its answer is checked before anything is drawn:
@@ -251,43 +301,12 @@ Each generation is appended to `data/llm_calls.jsonl` with `role: resume_writer`
 them up. The system prompt is `resumegenerator/prompts/resume_writer.txt`; `/no_think` is added
 to it, which is Qwen3's switch for skipping its reasoning step.
 
-## Ranking jobs
-
-`poller/ranker.py` gives every saved job a 1-5 fit rank (5 is best). It uses embeddings: a
-small local model turns text into numbers that capture meaning, and closeness between two
-texts is the score. It generates no text and needs no GPU.
-
-Setup: `ollama pull nomic-embed-text`. Rank needs `systemdata/profile.json`.
-
-```bash
-python -m poller.ranker              # rank every job with no rank yet
-python -m poller.ranker --all        # re-rank everything
-python -m poller.ranker --job 42     # rank one job
-python -m poller.ranker --scores     # print raw scores, save nothing (use this to calibrate)
-python -m poller.jobdb list rank     # best rank first
-```
-
-How the score is built:
-- Each skill group, role and project in the profile is embedded separately. The job's fit is the
-  average of its best `top_k` matches (default 3).
-- Each interest is embedded separately. The job gets the score of its best-matching interest, and
-  the final score is `(1 - interest_weight) * fit + interest_weight * interest` (default 0.25).
-  With no interests listed, only fit is used.
-- Postings that are not internships or co-ops lose `fulltime_penalty` (default 0.08).
-- Four `thresholds` turn the score into ranks 1-5. Embedding scores have no fixed scale, so
-  calibrate them with `--scores` on your own jobs.
-- `rank`, `rank_score`, `rank_reason` and `ranked_at` are saved in the db. The reason names the
-  closest profile entries and the matched interest.
-
-The poller ranks new jobs right after saving them. If ranking fails (for example Ollama is down),
-the email still counts as handled and `python -m poller.ranker` picks the job up later.
-
 ## Training
 
 ### 1. Collect
 Run the poller. Each model call made for an email is logged with its raw input.
 Calls logged without a raw input are ignored. Resume generations are logged too
-(see "Making resumes").
+(see "Making resumes"). Ranker calls are not logged.
 
 ### 2. Label
 ```bash
@@ -364,6 +383,8 @@ and `runs/<time>/` (training data, adapter, Modelfile).
 - Rate limits are retried with increasing waits.
 - The cursor advances only if nothing failed and `--limit` left nothing behind.
 - A failed email is retried next cycle. If Ollama is unavailable, the cycle stops.
+- After jobs are saved, every job that has no rank yet is ranked. A ranking failure never
+  fails the email.
 
 ### Classifier
 - Reads the sender, subject and first 1,500 characters of the body.
@@ -408,7 +429,7 @@ Two groups of columns are not filled by the extractor:
 
 | Columns | Filled by | Meaning |
 |---|---|---|
-| `job_rank`, `rank_score`, `rank_reason`, `ranked_at` | the ranker (planned) | 1-5 fit rank (5 is best), the raw score, a short reason, when it was ranked. `NULL` means not ranked yet |
+| `job_rank`, `rank_score`, `rank_reason`, `ranked_at` | `poller/ranker.py` | 1-5 fit rank (5 is best), the raw score, a short reason, when it was ranked. `NULL` means not ranked yet |
 | `resume_path`, `cover_letter_path`, `resume_generated_at` | `resumegenerator` | where the generated PDFs are, relative to the project root, and when |
 
 Helpers in `jobdb.py`:
@@ -420,7 +441,7 @@ Helpers in `jobdb.py`:
 | `list_jobs(order="new" or "rank")` | all jobs, newest first or best rank first (unranked last) |
 | `unranked_jobs()` | jobs with no rank yet, oldest first |
 | `set_rank(id, rank, score, reason)` | save a rank (clamped to 1-5) |
-| `set_resume(id, resume_path, cover_letter_path)` | record where a job's resume files are |
+| `set_resume(id, resume_path, cover_letter_path, generated_at)` | record where a job's resume files are |
 
 ```bash
 python -m poller.jobdb list
@@ -430,6 +451,9 @@ python -m poller.jobdb count
 python -m poller.jobdb export data/jobs.csv
 python -m poller.jobdb applied <id> 1     # 0 to undo
 ```
+
+In `list`, each job shows its rank (`4/5`, or `-` if unranked) and `[resume]` when a resume
+has been generated.
 
 ## Configuration
 
@@ -444,7 +468,7 @@ Settings live in `poller/config.json`; training settings per role are in its `sp
 | `extractor` | model, size limits, hop limit |
 | `resolver` | model, browser timeouts, link filters |
 | `resume_writer` | model, `min_chars` (400), `max_job_chars` (6000) |
-| `ranker` | embedding model, `top_k`, `interest_weight`, `thresholds`, `fulltime_penalty` (optional section; all have defaults) |
+| `ranker` | optional; `embed_model` (nomic-embed-text), `top_k` (3), `interest_weight` (0.25), `thresholds` (four cutoffs for ranks 2-5), `fulltime_penalty` (0.08), `max_job_chars` (2000) |
 | `training` | test set percentage, editor |
 | `db` | journal mode, tracking parameters |
 
@@ -467,12 +491,13 @@ tailored resumes, so keep all three out of git as well.
 python debug/run.py                     # offline, no Gmail, Ollama or GPU needed
 python -m poller.classifier --selftest  # needs Ollama
 python -m poller.extractor --selftest   # needs Ollama
+python -m poller.ranker --scores        # needs Ollama; prints scores, saves nothing
 ```
 
 ## Not done yet
 - First GPU training and export run
+- Ranker threshold calibration on real jobs
+- Job scraper for internships and co-ops
 - Storing the full/partial flag, and a command to re-extract partial jobs
 - `reset.py`, background service, dashboard
 - Optional: a small encoder for the classifier
-- `resumegenerator` writing its paths into the db with `set_resume`
-- Job scraper for internships and co-ops

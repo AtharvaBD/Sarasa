@@ -5,7 +5,7 @@ Usage (from the project root):
     python website/addlink.py URL
 
 Prints one JSON line:
-    {"ok": true, "ready": bool, "job": {"company": ..., "title": ...}}
+    {"ok": true, "ready": bool, "rank": 1-5 or null, "job": {"company": ..., "title": ...}}
 or:
     {"ok": false, "reason": "..."}
 """
@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 
-from poller import classifier, extractor, jobdb, llm_client  # noqa: E402
+from poller import classifier, extractor, jobdb, llm_client, ranker  # noqa: E402
 from resumegenerator.jobs import check_job  # noqa: E402
 
 
@@ -472,7 +472,9 @@ def add(url):
 
     ready, _ = check_job(_job_view(job))
 
-    if not jobdb.add_job(job):
+    job_id = jobdb.add_job_id(job)
+
+    if job_id is None:
         return {
             "ok": False,
             "reason": (
@@ -480,9 +482,17 @@ def add(url):
             ),
         }
 
+    # Ranking is a bonus step: if it fails, the job is still saved.
+    rank = None
+    try:
+        rank = ranker.rank_jobs([jobdb.get_job(job_id)])[0][1]
+    except Exception as exc:
+        print(f"   rank skipped: {exc}", file=sys.stderr)
+
     return {
         "ok": True,
         "ready": bool(ready),
+        "rank": rank,
         "job": {
             "company": job["company"],
             "title": job["job_title"],

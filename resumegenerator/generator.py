@@ -6,7 +6,7 @@
 import argparse
 import sys
 
-from poller import llm_client
+from poller import config, llm_client
 
 from . import core
 from .jobs import check_job, load_jobs, safe_id
@@ -34,8 +34,10 @@ def main():
         if not todo:
             sys.exit(f"No job with id {a.job}")
     else:
-        todo = [j for j in jobs if check_job(j, s["min_chars"])[0]
-                and (a.force or not (core.OUT / f"{safe_id(j['id'])}.json").exists())]
+        def has_resume(j):
+            return bool(j["resume_path"]) and (config.ROOT / j["resume_path"]).exists()
+
+        todo = [j for j in jobs if check_job(j, s["min_chars"])[0] and (a.force or not has_resume(j))]
         if a.limit:
             todo = todo[:a.limit]
     print(f"{len(todo)} job(s) to do with {s['model']}", flush=True)
