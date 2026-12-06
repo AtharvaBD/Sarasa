@@ -80,11 +80,15 @@ resumegenerator/
   backfill.py       records the paths of resumes made before the db tracked them
   prompts/          resume_writer.txt
 website/
+  server.js         local web server: jobs API, start/stop tasks, shared log
   addlink.py        adds one job from a URL and ranks it
-debug/              offline checks
-data/               database, logs, training data, adapters, resumes (gitignored)
-systemdata/         credentials, token, browser profile, profile.json (gitignored)
-output_resume/      finished resume and cover letter PDFs (gitignore this too)
+  package.json      express dependency (`npm start` runs `node --watch server.js`)
+  sarasa.bat        Windows launcher: starts Ollama in WSL, then the server
+  public/
+    index.html      jobs page: run cards, activity log, sortable job table
+    train.html      training page: label progress, label command, train/stop
+    common.js       shared helpers (DOM, API calls, log polling)
+    style.css       shared styles
 ```
 
 The roles are `email_classifier`, `job_extractor`, `link_resolver` and `resume_writer`.
@@ -270,6 +274,56 @@ it up later.
 
 `resumegenerator` reads the jobs the poller saved and writes one resume per job. It never
 talks to Gmail, so it can run any time Ollama is up.
+
+## Website
+
+A local site for running the tools and browsing jobs. It listens on `127.0.0.1:3000` only and
+reads jobs through `resumegenerator.jobs`, so the rules stay in Python.
+
+```bash
+cd ~/sarasa/website && npm install                  # first time only
+PYTHON=/home/abd/miniconda3/envs/sarasa/bin/python npm start
+```
+
+Or double-click `website/sarasa.bat` on Windows. It frees port 3000, starts Ollama if needed,
+and runs the server with the `sarasa` env's Python. `PYTHON` must be the env's Python, or the
+poller fails with `No module named 'bs4'`.
+
+**Jobs page (`/`)**
+- Run cards start and stop the poller and the scraper, with their main flags
+  (`--once`, `--dry-run`, `--limit`, `--company`).
+- The Activity box shows the output of everything the site started: poller, scraper,
+  training, resume runs and add-link. It lives in server memory (last 1000 lines) and resets
+  when the server restarts.
+- The job table sorts on every column (click a header again to reverse). Empty values
+  always sort last. There is also a search box, a minimum-rank filter and a "ready for a
+  resume" filter.
+- Click a row for the details panel: resume preview, PDF buttons, cover letter.
+
+**Training page (`/train.html`)**
+- Shows label progress per role against the minimum, how many times it was trained, and the
+  label command to copy. Labeling is interactive, so it stays in a terminal.
+- Train starts `llm.trainers.<role>.train`; Stop ends it. "Ignore minimum counts" is `--force`.
+- Training will not start while the poller runs, and the poller will not start while training runs.
+
+**Stopping.** Each task runs in its own process group. Stop sends SIGTERM to the group
+(so Playwright and other child processes end too), and SIGKILL after 10 seconds.
+
+**API (all POSTs must come from `localhost:3000`)**
+
+| Route | Effect |
+|---|---|
+| `GET /api/jobs` | jobs plus resume state |
+| `GET /api/log?since=N` | new log lines |
+| `GET /api/tasks` | state of poller, scraper, training |
+| `POST /api/tasks/<poller\|scraper\|train>/start` | start with options in the JSON body |
+| `POST /api/tasks/<name>/stop` | stop |
+| `GET /api/training` | label and run counts per role |
+| `POST /api/generate/<id>`, `/api/generate-all` | make resumes |
+| `POST /api/add-link` | add a job from a URL |
+
+If a button gives "Not Found", an old server is still running: `pkill -f "node.*server.js"`
+and restart.
 
 ### Setup
 1. Create `systemdata/profile.json` from your resume. This is the only source of facts the
@@ -545,6 +599,14 @@ The scraper's companies and title filter are in `scraper/companies.json`.
 The three email roles start on `qwen2.5:7b-instruct`. `resume_writer` uses whatever model its
 own section names.
 
+## Resetting
+
+`python reset.py` deletes chosen data after asking: jobs database, resumes, logs, training
+labels, trained `sarasa-*` Ollama models, Google token and credentials, browser profile, and
+`profile.json`. Important items need you to type their name, an optional backup zip goes to
+your home folder, and a final `RESET` is required. It refuses to run while the poller, scraper,
+training or resume runs are active. `--dry-run` lists without deleting.
+
 ## Privacy
 
 Keep `data/` and `systemdata/` gitignored. The logs and `data/training/` contain email
@@ -563,6 +625,9 @@ python -m poller.classifier --selftest        # needs Ollama
 python -m poller.extractor --selftest         # needs Ollama
 python -m poller.ranker --scores              # needs Ollama; prints scores, saves nothing
 python -m scraper.run --company spacex --dry-run   # needs internet only; saves nothing
+python setup/check.py                         # full PASS/FAIL checklist
+python debug/check_llm.py                     # trainer checks (offline)
+curl -s localhost:3000/api/tasks              # website is up and has the new routes
 ```
 
 ## Not done yet
@@ -574,5 +639,8 @@ python -m scraper.run --company spacex --dry-run   # needs internet only; saves 
   have not been run against live sites yet, and `pagelinks` reads only the first page of results
 - `addlink.py` and the poller do not fill the `source` column yet
 - Storing the full/partial flag, and a command to re-extract partial jobs
-- `reset.py`, background service, dashboard
+- Website: stop button for resume runs, one lock for all GPU users (scraper, resumes,
+  training), persistent log, using db `resume_path` instead of file checks
+- `check_llm.py` extractor test fails with `KeyError: 'links'` until `live.py` and `train.py`
+  use `inp.get("links") or []`
 - Optional: a small encoder for the classifier
