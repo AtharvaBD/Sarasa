@@ -2,7 +2,10 @@
 
   python -m scraper.run --dry-run            # list what is new, save nothing
   python -m scraper.run --limit 5            # save at most 5 new postings
-  python -m scraper.run --company spacex     # one company (also runs it if it is disabled)
+  python -m scraper.run --company boeing     # one company (also runs it if it is disabled)
+  python -m scraper.run --company boeing --show   # watch the browser (needed for Google sign-in)
+
+Add companies with: python -m scraper.addcompany --help
 """
 import argparse
 import sys
@@ -10,18 +13,12 @@ import time
 
 from poller import jobdb, llm_client, ranker
 
-from . import filters, greenhouse, ingest, pagelinks, settings, workday
+from . import ashby, browser, filters, greenhouse, ingest, lever, settings, workday
 
-SOURCES = {"greenhouse": greenhouse, "workday": workday, "pagelinks": pagelinks}
+SOURCES = {"greenhouse": greenhouse, "lever": lever, "ashby": ashby, "workday": workday, "browser": browser}
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--dry-run", action="store_true", help="list new postings, save and rank nothing")
-    ap.add_argument("--limit", type=int, help="save at most N new postings")
-    ap.add_argument("--company", help="only companies whose name contains this text")
-    a = ap.parse_args()
-
+def run(a):
     cfg = settings.load()
     title_ok = filters.TitleFilter(cfg["filters"]["include"], cfg["filters"]["exclude"]).ok
     companies = cfg["companies"]
@@ -87,6 +84,21 @@ def main():
         except Exception as e:
             print(f"rank skipped: {e}")
     print(f"{counts['saved']} saved, {counts['skipped']} skipped, {counts['failed']} failed")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--dry-run", action="store_true", help="list new postings, save and rank nothing")
+    ap.add_argument("--limit", type=int, help="save at most N new postings")
+    ap.add_argument("--company", help="only companies whose name contains this text")
+    ap.add_argument("--show", action="store_true", help="show the browser window (needed for Google sign-in)")
+    a = ap.parse_args()
+
+    browser.configure(show=a.show)
+    try:
+        run(a)
+    finally:
+        browser.shutdown()
 
 
 if __name__ == "__main__":

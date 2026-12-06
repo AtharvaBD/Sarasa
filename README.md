@@ -2,9 +2,10 @@
 
 Reads your Gmail, finds job opportunities with local LLMs (Ollama), follows links to the
 real job description, and saves each job to a SQLite database. A scraper also looks for
-internships and co-ops at companies you choose. Each saved job gets a 1-5 fit rank against
-your profile. You can label the models' guesses and fine-tune a separate model for each job.
-Gmail access is read-only.
+internships and co-ops at companies you choose, including ones with no public job API: a
+browser agent navigates their sites like a person would. Each saved job gets a 1-5 fit rank
+against your profile. You can label the models' guesses and fine-tune a separate model for
+each job. Gmail access is read-only.
 
 A second tool, `resumegenerator`, turns each saved job into a tailored one-page resume PDF
 from your own master profile, and writes a cover letter when the posting asks for one. The
@@ -27,9 +28,13 @@ Gmail -> poller (one email at a time)
                                                                             v
                                                      ranker -> 1-5 rank saved with the job
 
-Scraper:   companies.json -> list postings (Greenhouse / Workday / browser) -> title filter
-           (intern, co-op) -> skip links already saved -> description -> extractor -> save
-           -> ranker
+Scraper:   companies.json -> list postings (Greenhouse / Lever / Ashby / Workday APIs,
+           or the browser agent for any other site) -> title filter (intern, co-op)
+           -> skip links already saved -> description -> extractor -> save -> ranker
+
+           Browser agent: scan page -> classify (home / career page / listing / job /
+           login / create account) -> rank links by embeddings -> click -> repeat;
+           at a listing: search "intern" and "co-op", page through, collect job links
 
 Training:  poller logs model calls -> live trainer (you label) -> LoRA training
            -> compare on test set -> switch only if the new model wins
@@ -60,11 +65,16 @@ poller/
 scraper/
   run.py            entry point: lists postings, skips known ones, saves the rest
   companies.json    the companies to watch and the title filter
+  addcompany.py     adds companies by hand or imports them from a GitHub list
   settings.py       loads companies.json
   filters.py        keeps internship / co-op titles, drops excluded ones
   greenhouse.py     Greenhouse boards (public JSON API)
+  lever.py          Lever boards (public JSON API)
+  ashby.py          Ashby boards (public JSON API)
   workday.py        Workday career sites (public JSON endpoint)
-  pagelinks.py      other sites: opens a search results page and collects job links
+  browser.py        browser agent for sites with no API: navigates, searches, logs in
+  embed.py          text embeddings from Ollama, used to rank links and buttons
+  vault.py          private storage in systemdata/: logins, sessions, remembered pages
   ingest.py         one posting -> extractor -> save
   text.py           HTML to plain text
 llm/
@@ -97,7 +107,8 @@ its own entry point (see "Making resumes"). Its trainer files live in
 `llm/trainers/resume_writer/` and build the model input with `core.messages`, so generating,
 labeling and training all see the same prompt. The ranker is not a trained role: it uses a
 small embedding model and has nothing to label or train (see "Ranking jobs"). The scraper
-reuses the job extractor and adds no new model.
+reuses the job extractor, and its browser agent reuses the ranker's embedding model
+(`nomic-embed-text`) to pick links; it adds no new model.
 
 ## Setup
 
@@ -125,7 +136,7 @@ Run everything from `~/sarasa`. First make sure Ollama is up and the models are 
 
 ```bash
 python -m llm.setup
-ollama pull nomic-embed-text    # the ranker's embedding model
+ollama pull nomic-embed-text    # the ranker's and the scraper's embedding model
 ```
 
 On the first poller run, a Google sign-in URL is printed. Open it in your Windows browser.
@@ -187,19 +198,23 @@ The command prints one JSON line indicating success or failure.
 ## Scraping internships and co-ops
 
 `scraper/` finds postings at the companies listed in `scraper/companies.json` and saves the ones
-whose title says intern, internship or co-op. It never touches Gmail and needs only Ollama.
+whose title says intern, internship or co-op. It never touches Gmail. It needs Ollama (the job
+extractor, plus the embedding model for the browser agent) and, for the browser agent,
+Playwright with Chromium.
 
 ```bash
-python -m scraper.run --dry-run             # list what is new, save nothing (no models run)
+python -m scraper.run --dry-run             # list what is new, save nothing (no extractor runs)
 python -m scraper.run --limit 5             # save at most 5 new postings, then rank them
 python -m scraper.run --company spacex      # one company; also runs it if it is disabled
+python -m scraper.run --company boeing --show   # watch the browser window
 ```
 
 | Flag | Effect |
 |---|---|
-| `--dry-run` | list the new postings and stop; saves and ranks nothing, runs no model |
+| `--dry-run` | list the new postings and stop; saves and ranks nothing, runs no extractor |
 | `--limit N` | save at most N new postings |
 | `--company TEXT` | only companies whose name contains TEXT (runs disabled ones too) |
+| `--show` | show the browser window instead of running it hidden (needed for Google sign-in) |
 
 How it works:
 1. Each company is read through its source type (below), and titles are checked against the
@@ -219,22 +234,114 @@ twice, because duplicates are matched on company, title and link.
 | `source` | Used for | Needs in `companies.json` |
 |---|---|---|
 | `greenhouse` | companies on Greenhouse (public JSON API) | `token`, the board name in `boards.greenhouse.io/<token>` |
+| `lever` | companies on Lever (public JSON API) | `token`, the name in `jobs.lever.co/<token>` |
+| `ashby` | companies on Ashby (public JSON API) | `token`, the name in `jobs.ashbyhq.com/<token>` |
 | `workday` | companies on Workday (public JSON endpoint) | `host`, `tenant`, `site` (first path segment of any job link on that site); optional `searches` (default `intern`, `co-op`) |
-| `pagelinks` | sites with no public API | `search_urls` (the URL of your own search results page after searching "intern") and `link_regex` (a piece every job link contains) |
+| `browser` | any other site | `start`, any page of the company's site (the home page is fine) |
 
-`pagelinks` opens each search URL in a browser and reads only the first page of results.
+Use an API source whenever one exists: it is fast and exact. `browser` is the fallback.
+
+### The browser agent
+
+For a `browser` company you give only a start URL. `scraper/browser.py` then works the way a
+person would:
+
+1. **Look.** It reads the whole page (text, links, buttons, form fields) and decides what kind
+   of page it is: home, career page, job listing, job description, login, create-account,
+   application form, or a bot check.
+2. **Choose.** On a home or career page it ranks every link and button against what it is
+   looking for ("careers", then "internships") using text embeddings, plus keyword hints and a
+   small bonus for navbar and footer links. It opens the best few, one at a time, and goes
+   back if one leads nowhere.
+3. **Repeat.** It looks at the new page and decides again.
+4. **Collect.** At a listing it types "intern", then "co-op" into the site's search box, clicks
+   "next" or "load more" (up to 8 pages), and keeps links that look like jobs. The title filter
+   then keeps internships and co-ops. Each description is read in the same browser session, so
+   pages behind a login still work.
+5. **Remember.** The listing page it found is saved per company, so the next run goes straight
+   there.
+
+Header "Sign in" links are ignored until a first pass finds nothing. A login page that appears
+on the way is handled as described below. Application forms are never filled in.
+
+Limits per company: depth 4, 40 page looks, 4 candidate links tried per page. A page showing a
+bot check ends that company's run with a message.
+
+### Logins
+
+When the agent reaches a login page it has no saved account for, it asks once in the terminal:
+
+| Key | Effect |
+|---|---|
+| `l` | you already have an account: enter email and password |
+| `c` | create one: it asks your email and name once, generates a password, fills the form |
+| `g` | continue with Google: you click through in the browser window (needs `--show`) |
+| `s` | skip this company for now |
+
+It remembers the choice per site. After a successful create it marks the site as login-only,
+so later runs log in instead of creating again. A failed login is flagged, and it asks again
+on the next run.
+
+Everything private is kept in `systemdata/` (override with `SCRAPER_SYSTEMDATA`):
+
+| File | Holds |
+|---|---|
+| `scraper_vault.json` | per-site email, password and mode (login, create, google), plus your profile for new accounts. Plain text, owner-only permissions |
+| `scraper_sessions/<company>.json` | browser cookies, so a login lasts across runs |
+| `scraper_memory.json` | the listing page found for each company |
+
+To forget a site, delete its entry in `scraper_vault.json`. If a login needs a prompt and
+there is no terminal (the website, a scheduled run), that company is skipped with a message
+telling you the command to run once in a terminal. A site that emails a verification link or
+code needs you to confirm it, then rerun.
+
+### Adding companies
+
+`scraper/addcompany.py` edits `companies.json` for you.
+
+```bash
+# one company by hand
+python -m scraper.addcompany https://boards.greenhouse.io/stripe
+python -m scraper.addcompany "Stripe" https://stripe.com/jobs
+
+# import from an online list (preview first)
+python -m scraper.addcompany --github OWNER/REPO --dry-run
+python -m scraper.addcompany --github OWNER/REPO
+python -m scraper.addcompany --github https://raw.githubusercontent.com/.../README.md
+python -m scraper.addcompany --github OWNER/REPO --include-browser --max 20
+
+# housekeeping
+python -m scraper.addcompany --list
+python -m scraper.addcompany --remove "Stripe"
+```
+
+- A Greenhouse, Lever, Ashby or Workday URL picks the right source, and the board's API is
+  checked before the company is added. If it does not answer, the company is added as a
+  `browser` company instead. Any other URL becomes a `browser` company starting there.
+- `--github` takes `OWNER/REPO` (it tries `.github/scripts/listings.json`, then `README.md`,
+  on the dev, main and master branches) or any raw README or JSON URL. It reads HTML and
+  markdown tables, recognises the job boards above from each row's links, and adds the new
+  ones whose API answers. Rows on other sites are added only with `--include-browser`, because
+  each one means a slow browser run.
+- Companies already in `companies.json` (same name or same job board) are skipped.
+- `--max N` limits an import and `--dry-run` shows what would be added without changing the file.
+- The file is rewritten as indented JSON on each change.
 
 ### Companies
 
-Greenhouse (`SpaceX`, `Neuralink`) is enabled. Every other entry starts with `"enabled": false`
-and a `note` saying what is missing. To turn one on: search "intern" on the company's site in
-your browser, copy the results page URL into `search_urls`, set `"enabled": true`, and run
-`python -m scraper.run --company <name> --dry-run` to check that links are found. If a dry run
-finds nothing, `link_regex` is the first thing to check. Eli Lilly also needs its Workday
-`site` filled in.
+SpaceX and Neuralink use Greenhouse. Eli Lilly, Boeing, John Deere, Abbott, Siemens, Siemens
+Healthineers, IBM, AbbVie and Asahi Kasei are `browser` companies that start at their site's
+home page. Set `"enabled": false` (and an optional `note`) on any entry to pause it; a paused
+company is skipped, and `--company` still runs it.
 
 The title filter is in the same file: `include` and `exclude` are regular expressions matched
 against the posting title, case-insensitive.
+
+### Known limits
+- A big catalog with no search box is read only for its first few pages, so interns can be missed.
+- Bot checks and CAPTCHAs stop a company's run; the agent does not try to get past them.
+- It does not read your inbox, so email verification needs you.
+- Sites that rely on hover-only menus are reached through the footer links instead.
 
 ## Ranking jobs
 
@@ -292,6 +399,9 @@ poller fails with `No module named 'bs4'`.
 **Jobs page (`/`)**
 - Run cards start and stop the poller and the scraper, with their main flags
   (`--once`, `--dry-run`, `--limit`, `--company`).
+- The scraper started from the site has no terminal, so a company that needs a login prompt is
+  skipped with a message. Run it once from a terminal (`python -m scraper.run --company <name>
+  --show`) to save the login; after that the site can run it.
 - The Activity box shows the output of everything the site started: poller, scraper,
   training, resume runs and add-link. It lives in server memory (last 1000 lines) and resets
   when the server restarts.
@@ -553,7 +663,7 @@ Some columns are not filled by the extractor:
 |---|---|---|
 | `job_rank`, `rank_score`, `rank_reason`, `ranked_at` | `poller/ranker.py` | 1-5 fit rank (5 is best), the raw score, a short reason, when it was ranked. `NULL` means not ranked yet |
 | `resume_path`, `cover_letter_path`, `resume_generated_at` | `resumegenerator` | where the generated PDFs are, relative to the project root, and when |
-| `source` | the scraper | `scraper:<source type>` for scraped jobs. Jobs from email and `addlink.py` leave it empty |
+| `source` | the scraper | `scraper:<source type>` (`greenhouse`, `lever`, `ashby`, `workday` or `browser`) for scraped jobs. Jobs from email and `addlink.py` leave it empty |
 
 Helpers in `jobdb.py`:
 
@@ -596,6 +706,17 @@ The scraper's companies and title filter are in `scraper/companies.json`.
 | `training` | test set percentage, editor |
 | `db` | journal mode, tracking parameters |
 
+The scraper's browser agent reads three optional environment variables instead of
+`config.json`:
+
+| Variable | Default | Controls |
+|---|---|---|
+| `SCRAPER_EMBED_MODEL` | `nomic-embed-text` | the embedding model used to rank links |
+| `SCRAPER_SYSTEMDATA` | `systemdata/` | where logins, sessions and remembered pages are kept |
+| `OLLAMA_HOST` | `http://localhost:11434` | the Ollama address for embeddings |
+
+If the embedding model is missing, the agent prints a hint and falls back to keyword ranking.
+
 The three email roles start on `qwen2.5:7b-instruct`. `resume_writer` uses whatever model its
 own section names.
 
@@ -617,6 +738,10 @@ into `data/`.
 `systemdata/profile.json`, `data/resumes/` and `output_resume/` hold your personal details and
 tailored resumes, so keep all three out of git as well.
 
+The scraper's `systemdata/scraper_vault.json` holds career-site passwords in plain text (the
+file is owner-only), and `systemdata/scraper_sessions/` holds signed-in browser cookies. Treat
+both like the Google token: never commit them, and keep them out of backups you share.
+
 ## Testing
 
 ```bash
@@ -625,6 +750,8 @@ python -m poller.classifier --selftest        # needs Ollama
 python -m poller.extractor --selftest         # needs Ollama
 python -m poller.ranker --scores              # needs Ollama; prints scores, saves nothing
 python -m scraper.run --company spacex --dry-run   # needs internet only; saves nothing
+python -m scraper.run --company boeing --dry-run --show   # browser agent; needs Ollama embeddings
+python -m scraper.addcompany --list           # offline; shows the configured companies
 python setup/check.py                         # full PASS/FAIL checklist
 python debug/check_llm.py                     # trainer checks (offline)
 curl -s localhost:3000/api/tasks              # website is up and has the new routes
@@ -633,10 +760,14 @@ curl -s localhost:3000/api/tasks              # website is up and has the new ro
 ## Not done yet
 - First GPU training and export run
 - Ranker threshold calibration on real jobs
-- Scraper: only the Greenhouse companies (SpaceX, Neuralink) are set up. The other companies
-  need a verified `search_urls` entry (Eli Lilly also needs its Workday `site`), and
-  "Precision Agriculture" still needs a specific company. The Workday and `pagelinks` sources
-  have not been run against live sites yet, and `pagelinks` reads only the first page of results
+- Scraper: only the Greenhouse companies (SpaceX, Neuralink) have been run against live sites.
+  The browser agent, the Lever and Ashby sources, the Workday source and `addcompany` are
+  written but untested, and the browser agent will likely need selector fixes on specific
+  company sites. "Precision Agriculture" still needs a specific company
+- Delete `scraper/pagelinks.py`; the browser agent replaces it and nothing imports it
+- Check that `reset.py` covers the scraper's private files in `systemdata/`
+  (`scraper_vault.json`, `scraper_sessions/`, `scraper_memory.json`)
+- Scraper: no way to answer a login prompt from the website; logins must be saved from a terminal
 - `addlink.py` and the poller do not fill the `source` column yet
 - Storing the full/partial flag, and a command to re-extract partial jobs
 - Website: stop button for resume runs, one lock for all GPU users (scraper, resumes,
