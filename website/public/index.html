@@ -143,7 +143,8 @@ function row(j) {
     el("td", {}, j.deadline || "None listed"),
     el("td", { title: j.resume_error || "" }, label[j.resume]),
     el("td", {}, el("button", { disabled: j.resume === "running", onclick: (e) => { e.stopPropagation(); generate(j); } },
-      j.resume === "done" ? "Write again" : "Write resume")));
+      j.resume === "done" ? "Write again" : "Write resume"),
+      " ", el("a", { href: `apply.html?job=${encodeURIComponent(j.id)}`, onclick: (e) => e.stopPropagation() }, "Apply")));
 }
 
 function renderJobs() {

@@ -144,12 +144,13 @@ app.get("/api/log", (req, res) => {
 });
 
 app.get("/api/tasks", (req, res) => {
-  res.json({ poller: info(tasks.get("poller")), scraper: info(tasks.get("scraper")), train: info(tasks.get("train")) });
+  res.json({ poller: info(tasks.get("poller")), scraper: info(tasks.get("scraper")),
+             train: info(tasks.get("train")), apply: info(tasks.get("apply")) });
 });
 
 app.post("/api/tasks/:name/start", (req, res) => {
   const name = req.params.name, b = req.body || {};
-  if (!["poller", "scraper", "train"].includes(name)) return res.status(404).json({ error: "Unknown task" });
+  if (!["poller", "scraper", "train", "apply"].includes(name)) return res.status(404).json({ error: "Unknown task" });
   if (isRunning(name)) return res.status(409).json({ error: "Already running" });
 
   let args, label;
@@ -169,9 +170,15 @@ app.post("/api/tasks/:name/start", (req, res) => {
       args.push("--company", String(b.company));
     }
     label = "Scraper";
+  } else if (name === "apply") {
+    if (isRunning("train")) return res.status(409).json({ error: "Training is running. Stop it before applying." });
+    const id = posInt(b.job_id, 1e9);
+    if (!id) return res.status(400).json({ error: "Bad job id" });
+    args = ["-m", "applier.run", "--job", String(id)];
+    label = `Applying to job ${id}`;
   } else {
     if (!(b.role in NEEDED)) return res.status(400).json({ error: "Unknown model role" });
-    if (isRunning("poller")) return res.status(409).json({ error: "The poller is running. Stop it before training." });
+    if (isRunning("poller") || isRunning("apply")) return res.status(409).json({ error: "The poller or an application is running. Stop it before training." });
     args = ["-m", `llm.trainers.${b.role}.train`];
     if (b.force) args.push("--force");
     label = `Training ${b.role}`;
@@ -244,6 +251,53 @@ app.post("/api/add-link", async (req, res) => {
     log("add-link", `failed: ${e.message}`);
     res.status(500).json({ error: e.message });
   }
+});
+
+// ---------- applications (the browser fills forms; you review here) ----------
+const APPS = path.join(DATA, "applications");
+const FIELD_ID = /^f\d+_\d+$/;
+
+app.get("/api/applications/:id", (req, res) => {
+  if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: "Bad job id" });
+  try { res.type("json").send(fs.readFileSync(path.join(APPS, req.params.id, "session.json"), "utf8")); }
+  catch { res.status(404).json({ error: "No application session yet" }); }
+});
+
+app.post("/api/applications/:id/inbox", (req, res) => {
+  const id = req.params.id;
+  if (!/^\d+$/.test(id)) return res.status(400).json({ error: "Bad job id" });
+  const t = tasks.get("apply");
+  if (!t || t.state !== "running" || !t.cmd.endsWith(" " + id))
+    return res.status(409).json({ error: "The browser session for this job isn't running. Press Start." });
+  const b = req.body || {}, answers = {};
+  for (const [k, v] of Object.entries(b.answers || {})) {
+    if (!FIELD_ID.test(k)) continue;
+    if (typeof v === "string" || typeof v === "boolean" || (Array.isArray(v) && v.every((x) => typeof x === "string"))) answers[k] = v;
+  }
+  const remember = (Array.isArray(b.remember) ? b.remember : []).filter((k) => FIELD_ID.test(k));
+  const dir = path.join(APPS, id), file = path.join(dir, "inbox.json");
+  let old = {};
+  try { old = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
+  const msg = {
+    answers: { ...(old.answers || {}), ...answers },
+    remember: [...new Set([...(old.remember || []), ...remember])],
+    rescan: Boolean(old.rescan || b.rescan),
+  };
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(file + ".tmp", JSON.stringify(msg));
+  fs.renameSync(file + ".tmp", file);              // atomic, so Python never reads half a file
+  log("apply", b.rescan ? "rescan requested" : `sent ${Object.keys(answers).length} answer(s) to the browser`);
+  res.status(202).json({ queued: true });
+});
+
+app.post("/api/applications/:id/submitted", async (req, res) => {
+  if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: "Bad job id" });
+  try {
+    await python(["-m", "poller.jobdb", "applied", req.params.id, "1"]);
+    cache.at = 0;
+    log("apply", `job ${req.params.id} marked as applied`);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 app.listen(PORT, "127.0.0.1", () => console.log(`sarasa website: http://localhost:${PORT}`));

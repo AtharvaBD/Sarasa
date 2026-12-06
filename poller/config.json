@@ -101,5 +101,6 @@
     "model": "qwen3:8b",
     "min_chars": 400,
     "max_job_chars": 4000
-  }
+  },
+  "applier": {"model": "qwen2.5:7b-instruct"}
 }

@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sarasa - Apply</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header class="top">
+    <h1>Sarasa</h1>
+    <nav><a href="/">Jobs</a><a href="train.html">Training</a></nav>
+    <span class="stats" id="what"></span>
+  </header>
+
+  <div class="notice">I never press Submit. Check everything here and in the browser window, then submit it yourself.
+    Fixes can be made in either place.</div>
+
+  <div class="running-bar">
+    <span class="tag idle" id="tag">Not started</span>
+    <span class="stat" id="msg"></span>
+  </div>
+  <div class="row">
+    <button id="start" class="primary">Open and fill</button>
+    <button id="send" class="primary" disabled>Send my changes to the browser</button>
+    <button id="rescan">Rescan page</button>
+    <button id="stop" class="danger" hidden>Close browser</button>
+    <button id="done">I submitted it</button>
+  </div>
+  <div class="err" id="err"></div>
+
+  <div id="groups"></div>
+
+  <div class="logbar"><h2>Activity</h2><button id="clearlog">Clear</button></div>
+  <div class="log" id="log" role="log" aria-live="off"></div>
+</main>
+
+<script src="common.js"></script>
+<script>
+const jobId = new URLSearchParams(location.search).get("job");
+let sess = null, seen = 0, running = false, mine = false;
+const dirty = new Map(), remember = new Set();
+const fileLabel = { resume: "My generated resume", cover: "My generated cover letter", none: "Leave empty" };
+const srcTag = { page: "on the page", profile: "profile", bank: "saved answer", model: "model draft", you: "you", file: "file" };
+
+function control(f) {
+  const mark = (read) => (e) => { dirty.set(f.id, read(e.target)); $("#send").disabled = false; };
+  const opts = (list, label) => [el("option", { value: "" }, "(choose)"), ...list.map((o) => el("option", { value: o, selected: o === f.answer }, label ? label[o] : o))];
+  if (f.type === "file") {
+    const s = el("select", { onchange: mark((n) => n.value) }, ...["resume", "cover", "none"].map((o) => el("option", { value: o, selected: o === (f.answer || "none") }, fileLabel[o])));
+    return s;
+  }
+  if (f.type === "select" || f.type === "radio") return el("select", { onchange: mark((n) => n.value) }, ...opts(f.options));
+  if (f.type === "checkbox") return el("input", { type: "checkbox", checked: Boolean(f.answer), onchange: mark((n) => n.checked) });
+  if (f.type === "checkboxes") {
+    const box = el("div", {}, ...f.options.map((o) => el("label", {}, el("input", { type: "checkbox", value: o, checked: (f.answer || []).includes(o) }), " " + o, el("br"))));
+    box.addEventListener("change", () => { dirty.set(f.id, [...box.querySelectorAll("input:checked")].map((i) => i.value)); $("#send").disabled = false; });
+    return box;
+  }
+  const attrs = { value: f.answer ?? "", style: "width:100%", oninput: mark((n) => n.value) };
+  if (f.type === "textarea") return el("textarea", { rows: 6, style: "width:100%", oninput: mark((n) => n.value) }, f.answer ?? "");
+  return el("input", { type: "text", ...attrs });
+}
+
+function card(f) {
+  const ctl = control(f);
+  const kids = [
+    el("div", {}, el("b", {}, f.label || "(no label)"), f.required ? " *" : "", " ",
+      f.answer != null && f.state !== "blank" ? el("span", { class: "tag " + (f.state === "ok" || f.state === "user" ? "ok" : "no") }, srcTag[f.source] || f.source) : null),
+    el("div", { class: "stat" }, f.reason || ""),
+    ctl,
+  ];
+  if (f.suggestion) kids.push(el("div", { class: "stat" }, "Unsure draft: " + f.suggestion + " ",
+    el("button", { onclick: () => { ctl.value = f.suggestion; ctl.dispatchEvent(new Event("input", { bubbles: true })); } }, "Use draft")));
+  if (f.type !== "file" && ["ask", "failed", "check", "blank"].includes(f.state)) kids.push(el("label", { class: "stat" },
+    el("input", { type: "checkbox", onchange: (e) => (e.target.checked ? remember.add(f.id) : remember.delete(f.id)) }), " Remember this answer for next time"));
+  return el("div", { class: "field " + f.state }, ...kids);
+}
+
+const GROUPS = [
+  ["Needs your answer", (f) => f.state === "ask" || f.state === "failed"],
+  ["Check these", (f) => f.state === "check" || f.state === "review"],
+  ["Filled", (f) => f.state === "ok" || f.state === "user"],
+  ["Left blank (optional)", (f) => f.state === "blank"],
+];
+
+function render() {
+  const s = sess;
+  $("#what").textContent = s ? `${s.company} - ${s.title}` : `Job ${jobId}`;
+  $("#msg").textContent = s ? s.message : "Press Open and fill to start.";
+  const tag = { scanning: ["Reading", "run"], needs_input: ["Needs you", "bad"], ready: ["Ready to review", "ok"], closed: ["Closed", "idle"] }[s?.status] || ["Not started", "idle"];
+  $("#tag").textContent = tag[0]; $("#tag").className = "tag " + tag[1];
+  const box = $("#groups");
+  box.replaceChildren();
+  for (const [title, test] of GROUPS) {
+    const list = (s?.fields || []).filter(test);
+    if (list.length) box.append(el("h2", { class: "section" }, `${title} (${list.length})`), ...list.map(card));
+  }
+  remember.clear();
+}
+
+async function tick() {
+  try {
+    pollLog($("#log")).catch(() => {});
+    const t = await api("/api/tasks");
+    running = t.apply?.state === "running" && t.apply.cmd.endsWith(" " + jobId);
+    mine = running;
+    $("#start").hidden = running; $("#stop").hidden = !running;
+    $("#rescan").disabled = !running; $("#start").disabled = t.apply?.state === "running" && !running;
+    $("#start").title = $("#start").disabled ? "Another application is open. Close it first." : "";
+    try {
+      const s = await api(`/api/applications/${encodeURIComponent(jobId)}`);
+      if (s.updated_at !== seen) {
+        if (dirty.size) $("#err").textContent = "The browser updated. Send or discard your edits to refresh this list.";
+        else { sess = s; seen = s.updated_at; render(); }
+      }
+    } catch { if (!sess) render(); }
+  } catch {}
+}
+
+$("#start").addEventListener("click", async () => {
+  $("#err").textContent = ""; sess = null; seen = 0;
+  try { await post("/api/tasks/apply/start", { job_id: Number(jobId) }); } catch (e) { $("#err").textContent = e.message; }
+  tick();
+});
+$("#send").addEventListener("click", async () => {
+  try {
+    await post(`/api/applications/${encodeURIComponent(jobId)}/inbox`, { answers: Object.fromEntries(dirty), remember: [...remember] });
+    dirty.clear(); $("#send").disabled = true; $("#err").textContent = "";
+  } catch (e) { $("#err").textContent = e.message; }
+  tick();
+});
+$("#rescan").addEventListener("click", async () => {
+  try { await post(`/api/applications/${encodeURIComponent(jobId)}/inbox`, { rescan: true }); $("#err").textContent = ""; }
+  catch (e) { $("#err").textContent = e.message; }
+});
+$("#stop").addEventListener("click", async () => { try { await post("/api/tasks/apply/stop"); } catch (e) { $("#err").textContent = e.message; } tick(); });
+$("#done").addEventListener("click", async () => {
+  if (!confirm("Mark this job as applied? Only do this after you pressed Submit on the real site.")) return;
+  try { await post(`/api/applications/${encodeURIComponent(jobId)}/submitted`); $("#err").textContent = "Marked as applied."; }
+  catch (e) { $("#err").textContent = e.message; }
+});
+$("#clearlog").addEventListener("click", () => $("#log").replaceChildren());
+
+if (!/^\d+$/.test(jobId || "")) $("#err").textContent = "Open this page from the Jobs table (Apply link).";
+tick();
+setInterval(tick, 2000);
+</script>
+</body>
+</html>

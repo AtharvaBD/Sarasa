@@ -81,4 +81,12 @@ progress{width:100%;height:8px;accent-color:var(--accent);margin:4px 0 2px}
 .cmd code{flex:1;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12px;overflow-x:auto;white-space:nowrap}
 .running-bar{display:flex;gap:12px;align-items:center;margin-bottom:14px;min-height:34px}
 
-@media(prefers-reduced-motion:reduce){aside{transition:none}}   
+@media(prefers-reduced-motion:reduce){aside{transition:none}} 
+
+/* apply page */
+.notice{border-left:3px solid var(--warn);background:var(--panel);padding:8px 12px;margin:0 0 14px;color:var(--warn);border-radius:0 6px 6px 0}
+.field{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0}
+.field.ask,.field.failed{border-left-color:var(--bad)}
+.field.check,.field.review{border-left-color:var(--warn)}
+.field.ok,.field.user{border-left-color:var(--ok)}
+.field select,.field input[type=text],.field textarea{margin-top:6px;max-width:100%}
