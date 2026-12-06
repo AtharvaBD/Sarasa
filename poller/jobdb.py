@@ -205,13 +205,13 @@ def set_rank(job_id, rank, score=None, reason=None, path=DB_PATH):
         )
 
 
-def set_resume(job_id, resume_path, cover_letter_path=None, path=DB_PATH):
+def set_resume(job_id, resume_path, cover_letter_path=None, generated_at=None, path=DB_PATH):
     """Record where a job's generated files are (use paths relative to the project root)."""
     with connect(path) as conn:
         conn.execute(
             "UPDATE jobs SET resume_path = ?, cover_letter_path = ?, resume_generated_at = ? "
             "WHERE id = ?",
-            (resume_path, cover_letter_path, _now(), job_id),
+            (resume_path, cover_letter_path, generated_at or _now(), job_id),
         )
 
 

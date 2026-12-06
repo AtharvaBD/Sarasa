@@ -45,6 +45,8 @@ def job_view(row):
         "deadline": row["application_deadline"] or "",
         "link": row["link"] or "",
         "applied": bool(row["applied_at"]),
+        "resume_path": row["resume_path"] or "",
+        "rank": row["job_rank"],
     }
 
 

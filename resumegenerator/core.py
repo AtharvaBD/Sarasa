@@ -5,7 +5,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from poller import config, llm_client
+from poller import config, jobdb, llm_client
 from .jobs import safe_id
 
 ROLE = "resume_writer"
@@ -348,6 +348,8 @@ def write_outputs(job, profile, s, out):
     name = safe_id(job["id"])
     (OUT / f"{name}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
     (OUT / f"{name}.md").write_text(markdown, encoding="utf-8")
+    (OUT / f"{name}.md").write_text(markdown, encoding="utf-8")
+    jobdb.set_resume(job["id"], out["files"]["pdf"], out["files"].get("cover_letter"))
 
 
 def generate(job, profile, s, save=True):
