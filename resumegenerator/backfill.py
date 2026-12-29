@@ -30,10 +30,7 @@ def main():
             print(f"skip {f.name}: {pdf} is missing")
             skipped += 1
             continue
-        cover = files.get("cover_letter")
-        if cover and not (config.ROOT / cover).exists():
-            cover = None
-        jobdb.set_resume(job_id, pdf, cover, generated_at=data.get("generated_at"))
+        jobdb.set_resume(job_id, pdf, None, generated_at=data.get("generated_at"))
         done += 1
     print(f"{done} recorded, {skipped} skipped")
 

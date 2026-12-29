@@ -1,4 +1,4 @@
-"""Make resumes (and cover letters when a job asks for one).
+"""Make resumes.
 
   python -m resumegenerator.generator --auto --limit 5   # every valid job that has no resume yet
   python -m resumegenerator.generator --job 42           # one job, skips the validity check
@@ -57,7 +57,7 @@ def main():
         where = f" -> {out['files']['pdf']}" if out.get("files") else ""
         print(f"{label}: ok{warn}{where}", flush=True)
         if a.dry_run:
-            print(core.render_markdown(core.assemble(profile, out, job), out["cover_letter"]))
+            print(core.render_markdown(core.assemble(profile, out, job)))
     sys.exit(1 if failed and a.job else 0)
 
 

@@ -1,11 +1,14 @@
 """Scoring and the switch rule for resume_writer. The shared loop is llm/trainers/common/train.py.
 
+Reads the PDFs in corrected_resume/ first, then trains once you have 40.
+
 Run:  python -m llm.trainers.resume_writer.train
 """
 import re
 import sys
 
 from llm.trainers.common import train as trainer
+from llm.trainers.resume_writer import pdf_labels
 from resumegenerator import core
 from resumegenerator.core import SCHEMA, messages   # the shared loop reads task.SCHEMA and task.messages
 
@@ -58,4 +61,11 @@ def guard(pred, answer):
 
 
 if __name__ == "__main__":
-    trainer.run("resume_writer", sys.modules[__name__])
+    args = sys.argv[1:]
+    total = pdf_labels.run()
+    if not any(a.startswith("--compare") for a in args):
+        if total < pdf_labels.NEEDED and "--force" not in args:
+            sys.exit(f"Not training yet: {total} of {pdf_labels.NEEDED}. (--force trains anyway.)")
+        # the shared loop's separate train/test minimums (spec.json) would need 50 or more
+        args.append("--force")
+    trainer.run("resume_writer", sys.modules[__name__], args)

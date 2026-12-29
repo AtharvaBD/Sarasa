@@ -200,36 +200,3 @@ def build_resume_pdf(path, resume):
     _Doc(c, scale).draw(resume)
     c.save()
     return path
-
-
-def build_cover_letter_pdf(path, name, contact, text):
-    """A plain letter with the same name and contact header."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    reg, bold = _fonts()[:2]
-    left, right, size, pitch = 72, W - 72, 10.5, 14.5
-    c = canvas.Canvas(str(path), pagesize=(W, H))
-    c.setTitle(f"{name} cover letter")
-    c.setAuthor(name)
-    c.setFont(bold, 16)
-    c.drawString(left, H - 72, name)
-    c.setFont(reg, 10)
-    c.drawString(left, H - 85, contact)
-    c.setStrokeColorRGB(.6, .6, .6)
-    c.setLineWidth(0)
-    c.line(left, H - 91, right, H - 91)
-    b = 91 + 26
-    for para in [p.strip() for p in str(text).split("\n") if p.strip()]:
-        for line in _wrap(para, size, right - left, 0):
-            if b > BOTTOM:
-                c.showPage()
-                b = 72
-            x = left
-            for piece, font in line:
-                c.setFont(font, size)
-                c.drawString(x, H - b, piece)
-                x += pdfmetrics.stringWidth(piece, font, size)
-            b += pitch
-        b += 8
-    c.save()
-    return path

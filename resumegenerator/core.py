@@ -16,6 +16,9 @@ OUT = CALL_LOG.parent / "resumes"            # data/resumes/<id>.json and .md (t
 OUT_PDF = config.ROOT / "output_resume"      # the finished PDFs: <id>_<company>_<title>.pdf
 MARK = "PROFILE (JSON)\n"
 DEFAULTS = {"min_chars": 400, "max_job_chars": 6000}
+# Share of a bullet's words that must come from its profile entry. Low, so a bullet can be reworded for
+# another field but an unrelated one is still caught. Lower it to allow more; 0 turns the check off.
+MIN_OVERLAP = 0.2
 
 _S = {"type": "string"}
 _LIST = {"type": "array", "items": _S}
@@ -36,7 +39,6 @@ SCHEMA = _obj(
                 skills=_many(category=_S, items=_LIST),
                 experience=_many(company=_S, title=_S, dates=_S, bullets=_LIST),
                 projects=_many(name=_S, bullets=_LIST)),
-    cover_letter=_S,
     suggestions=_many(type=_S, text=_S))
 
 
@@ -60,12 +62,10 @@ def load_profile():
 def messages(inp):
     """The chat the model sees. Used for generating, labeling, training and testing, so they all match.
     /no_think is Qwen3's switch for skipping its long reasoning step."""
+    # inputs logged before cover letters were removed still carry this line
+    inp = re.sub(r"\nCOVER LETTER REQUESTED: (?:yes|no)", "", inp)
     return [{"role": "system", "content": system_prompt() + "\n/no_think"},
             {"role": "user", "content": inp}]
-
-
-def wants_cover_letter(job):
-    return "cover letter" in " ".join((job["description"], job["responsibilities"], job["requirements"])).lower()
 
 
 def model_profile(profile):
@@ -87,19 +87,36 @@ def build_input(job, profile, s):
                        ("Keywords", "keywords")):
         if job[key]:
             parts.append(f"{label}: " + ", ".join(job[key]))
-    cover = "yes" if wants_cover_letter(job) else "no"
-    return ("JOB\n" + "\n".join(parts) + f"\nCOVER LETTER REQUESTED: {cover}\n\n"
+    return ("JOB\n" + "\n".join(parts) + "\n\n"
             + MARK + json.dumps(model_profile(profile), ensure_ascii=False))
 
 
+def _refile(resume):
+    """A profile project listed under Experience is moved to projects, so it isn't thrown out."""
+    try:
+        profile = load_profile()
+    except (OSError, ValueError):
+        return resume
+    jobs, moved = [], []
+    for item in resume.get("experience") or []:
+        if isinstance(item, dict) and not _match(item.get("company", ""), profile.get("experience", []), "company"):
+            project = _match(item.get("company", ""), profile.get("projects", []), "name")
+            if project:
+                moved.append({"name": project["name"], "bullets": item.get("bullets") or []})
+                continue
+        jobs.append(item)
+    if not moved:
+        return resume
+    return {**resume, "experience": jobs, "projects": list(resume.get("projects") or []) + moved}
+
+
 def normalize(data):
-    """A model answer (dict) -> {"resume", "cover_letter", "suggestions"}; raises ValueError if unusable."""
+    """A model answer (dict) -> {"resume", "suggestions"}; raises ValueError if unusable."""
     if not isinstance(data, dict) or not isinstance(data.get("resume"), dict):
         raise ValueError("answer has no 'resume' section")
     suggestions = [{"type": str(x.get("type") or "other"), "text": str(x["text"])}
                    for x in data.get("suggestions") or [] if isinstance(x, dict) and x.get("text")]
-    return {"resume": data["resume"], "cover_letter": str(data.get("cover_letter") or ""),
-            "suggestions": suggestions}
+    return {"resume": _refile(data["resume"]), "suggestions": suggestions}
 
 
 def _norm(x):
@@ -147,10 +164,16 @@ def _score(text, terms):
     return len(r & terms) / (len(r) ** 0.5 or 1)
 
 
+def _share(bullet, existing):
+    """The largest share of the bullet's words found in any one bullet of `existing`."""
+    w = _roots(bullet)
+    return max((len(w & _roots(e)) / max(1, len(w)) for e in existing), default=0.0)
+
+
 def _dup(bullet, existing):
     """True if the bullet mostly repeats one already in `existing` (e.g. a reworded copy of it)."""
-    w = _roots(bullet)
-    return any(len(w & _roots(e)) / max(1, len(w)) >= 0.7 for e in existing)
+    return _share(bullet, existing) >= 0.7
+
 
 _PAST = {"led", "built", "ran", "wrote", "drove", "made", "won", "took", "taught", "cut"}
 
@@ -170,12 +193,12 @@ def _tense_flip(bullet, entry):
 
 
 def _supported(bullet, entry):
-    """True if the bullet mostly reuses words from the profile entry it belongs to. A bullet that says
-    something new (like 'built dashboards' under an entry that never mentions dashboards) fails."""
+    """True if enough of the bullet's words come from the profile entry it belongs to (MIN_OVERLAP).
+    This only catches bullets that have little to do with the entry; it can't check the facts."""
     base = _roots(" ".join([entry.get("company", ""), entry.get("name", ""), entry.get("title", "")]
                            + _bullets(entry)))
     mine = _roots(bullet)
-    return not mine or len(mine & base) / len(mine) >= 0.5
+    return not mine or len(mine & base) / len(mine) >= MIN_OVERLAP
 
 
 def guard(profile, out):
@@ -199,7 +222,7 @@ def guard(profile, out):
                 if not _supported(b, found):
                     problems.append(f"bullet: '{b[:60]}...' says something your profile does not (left out of the PDF)")
                 if _tense_flip(b, found):
-                    problems.append(f"tense: '{b[:40]}...' is past tense but the role is ongoing")                
+                    problems.append(f"tense: '{b[:40]}...' is past tense but the role is ongoing")
     haystack = _norm(json.dumps(profile))
     for _, items in _skills(resume):
         for skill in items:
@@ -230,7 +253,7 @@ def assemble(profile, out, job=None):
             if not found:
                 continue
             good = [b for b in _bullets(item) if _supported(b, found) and not _tense_flip(b, found)] \
-                   or _bullets(found)            
+                   or _bullets(found)
             good.sort(key=lambda b: -_score(b, terms))
             result.append({**found, "bullets": good})
         result.sort(key=lambda e: -_score(" ".join([e.get(key, ""), e.get("title", "")] + e["bullets"]), terms))
@@ -274,9 +297,11 @@ def fill_page(full, profile, fits):
     for section, key in keys:
         for i, entry in enumerate(full[section]):
             src = _match(entry.get(key, ""), profile.get(section, []), key) or {}
-            for b in _bullets(src):
-                if _dup(b, full[section][i]["bullets"]):
-                    continue
+            have = full[section][i]["bullets"]
+            # only as many as are missing, so a reworded bullet doesn't get its original added next to it
+            missing = max(0, len(_bullets(src)) - len(have))
+            left = sorted((b for b in _bullets(src) if not _dup(b, have)), key=lambda b: _share(b, have))
+            for b in left[:missing]:
                 new = [dict(e) for e in full[section]]
                 new[i]["bullets"] = new[i]["bullets"] + [b]
                 trial = {**full, section: new}
@@ -285,7 +310,7 @@ def fill_page(full, profile, fits):
     return full
 
 
-def render_markdown(full, cover_letter=""):
+def render_markdown(full):
     L = [f"# {full['name']}", full["contact"], ""]
     if full["summary"]:
         L += [full["summary"], ""]
@@ -304,8 +329,6 @@ def render_markdown(full, cover_letter=""):
     for title, key in (("Certifications", "certifications"), ("Awards", "awards")):
         if full[key]:
             L += [f"## {title}"] + [f"- {x}" for x in full[key]] + [""]
-    if cover_letter:
-        L += ["---", "## Cover letter", cover_letter]
     return "\n".join(L)
 
 
@@ -338,18 +361,13 @@ def write_outputs(job, profile, s, out):
         old.unlink()
     pdf.build_resume_pdf(OUT_PDF / f"{stem}.pdf", full)
     out["files"] = {"pdf": f"output_resume/{stem}.pdf"}
-    if out["cover_letter"]:
-        pdf.build_cover_letter_pdf(OUT_PDF / f"{stem}_cover_letter.pdf", full["name"], full["contact"],
-                                   out["cover_letter"])
-        out["files"]["cover_letter"] = f"output_resume/{stem}_cover_letter.pdf"
-    markdown = render_markdown(full, out["cover_letter"])
+    markdown = render_markdown(full)
     payload = {"job": {"id": job["id"], "company": job["company"], "title": job["title"]},
                "model": s["model"], "generated_at": _now(), **out, "markdown": markdown}
     name = safe_id(job["id"])
     (OUT / f"{name}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
     (OUT / f"{name}.md").write_text(markdown, encoding="utf-8")
-    (OUT / f"{name}.md").write_text(markdown, encoding="utf-8")
-    jobdb.set_resume(job["id"], out["files"]["pdf"], out["files"].get("cover_letter"))
+    jobdb.set_resume(job["id"], out["files"]["pdf"], None)
 
 
 def generate(job, profile, s, save=True):

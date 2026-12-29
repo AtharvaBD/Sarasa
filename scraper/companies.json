@@ -1,19 +1,75 @@
 {
   "filters": {
-    "include": ["\\bintern(ship)?s?\\b", "\\bco-?op\\b"],
-    "exclude": ["\\bph\\.?d\\b", "\\bpostdoc", "\\bmba\\b"]
+    "include": [
+      "\\bintern(ship)?s?\\b",
+      "\\bco-?op\\b"
+    ],
+    "exclude": [
+      "\\bph\\.?d\\b",
+      "\\bpostdoc",
+      "\\bmba\\b"
+    ]
   },
   "companies": [
-    {"name": "SpaceX", "source": "greenhouse", "token": "spacex"},
-    {"name": "Neuralink", "source": "greenhouse", "token": "neuralink"},
-    {"name": "Eli Lilly", "source": "browser", "start": "https://www.lilly.com/careers"},
-    {"name": "Boeing", "source": "browser", "start": "https://www.boeing.com"},
-    {"name": "John Deere", "source": "browser", "start": "https://www.deere.com"},
-    {"name": "Abbott", "source": "browser", "start": "https://www.abbott.com"},
-    {"name": "Siemens", "source": "browser", "start": "https://www.siemens.com"},
-    {"name": "Siemens Healthineers", "source": "browser", "start": "https://www.siemens-healthineers.com"},
-    {"name": "IBM", "source": "browser", "start": "https://www.ibm.com"},
-    {"name": "AbbVie", "source": "browser", "start": "https://www.abbvie.com"},
-    {"name": "Asahi Kasei", "source": "browser", "start": "https://www.asahi-kasei.com"}
+    {
+      "name": "SpaceX",
+      "source": "greenhouse",
+      "token": "spacex"
+    },
+    {
+      "name": "Neuralink",
+      "source": "greenhouse",
+      "token": "neuralink"
+    },
+    {
+      "name": "Eli Lilly",
+      "source": "browser",
+      "start": "https://www.lilly.com/careers"
+    },
+    {
+      "name": "Boeing",
+      "source": "browser",
+      "start": "https://www.boeing.com"
+    },
+    {
+      "name": "John Deere",
+      "source": "browser",
+      "start": "https://www.deere.com"
+    },
+    {
+      "name": "Abbott",
+      "source": "browser",
+      "start": "https://www.abbott.com"
+    },
+    {
+      "name": "Siemens",
+      "source": "browser",
+      "start": "https://www.siemens.com"
+    },
+    {
+      "name": "Siemens Healthineers",
+      "source": "browser",
+      "start": "https://www.siemens-healthineers.com"
+    },
+    {
+      "name": "IBM",
+      "source": "browser",
+      "start": "https://www.ibm.com"
+    },
+    {
+      "name": "AbbVie",
+      "source": "browser",
+      "start": "https://www.abbvie.com"
+    },
+    {
+      "name": "Asahi Kasei",
+      "source": "browser",
+      "start": "https://www.asahi-kasei.com"
+    },
+    {
+      "name": "Stripe",
+      "source": "greenhouse",
+      "token": "stripe"
+    }
   ]
 }

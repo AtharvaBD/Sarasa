@@ -233,3 +233,4 @@ systemdata/
 /website/node_modules/
 website/package-lock.json
 /output_resume/
+/corrected_resume/

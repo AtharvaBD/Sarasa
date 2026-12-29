@@ -9,8 +9,7 @@ from resumegenerator import core
 from resumegenerator.core import SCHEMA, messages   # the shared loop reads task.messages
 
 KEYS = "e=edit"
-EMPTY = {"resume": {"summary": "", "skills": [], "experience": [], "projects": []},
-         "cover_letter": "", "suggestions": []}
+EMPTY = {"resume": {"summary": "", "skills": [], "experience": [], "projects": []}, "suggestions": []}
 
 
 def order(examples):
@@ -35,8 +34,6 @@ def show(inp, guess):
             labeler.show(f"- {item.get('company') or item.get('name')}")
             for b in item.get("bullets") or []:
                 labeler.show(f"    * {b}")
-    if out["cover_letter"]:
-        labeler.show("\nCover letter:\n" + out["cover_letter"])
     for s in out["suggestions"]:
         labeler.show(f"Idea ({s['type']}): {s['text']}")
 
