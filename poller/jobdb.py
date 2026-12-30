@@ -54,6 +54,7 @@ COLUMNS = {
     "resume_path":          "TEXT",
     "cover_letter_path":    "TEXT",
     "resume_generated_at":  "TEXT",     # UTC ISO
+    "cover_letter_generated_at": "TEXT",   # UTC ISO
 }
 LIST_FIELDS = {"responsibilities", "requirements", "keywords",
                "preferred_skills", "required_skills"}
@@ -207,22 +208,36 @@ def set_rank(job_id, rank, score=None, reason=None, path=DB_PATH):
 
 
 def set_resume(job_id, resume_path, cover_letter_path=None, generated_at=None, path=DB_PATH):
-    """Record where a job's generated files are (use paths relative to the project root)."""
+    """Record where a job's resume is (paths relative to the project root).
+    A cover letter path already saved is kept unless a new one is passed."""
     with connect(path) as conn:
         conn.execute(
-            "UPDATE jobs SET resume_path = ?, cover_letter_path = ?, resume_generated_at = ? "
-            "WHERE id = ?",
+            "UPDATE jobs SET resume_path = ?, cover_letter_path = COALESCE(?, cover_letter_path), "
+            "resume_generated_at = ? WHERE id = ?",
             (resume_path, cover_letter_path, generated_at or _now(), job_id),
         )
 
-def clear_resume(job_id, path=DB_PATH):
-    """Forget a job's generated files: all three resume columns back to NULL."""
+
+def set_cover_letter(job_id, cover_letter_path, generated_at=None, path=DB_PATH):
+    """Record where a job's cover letter is (path relative to the project root)."""
     with connect(path) as conn:
         conn.execute(
-            "UPDATE jobs SET resume_path = NULL, cover_letter_path = NULL, "
-            "resume_generated_at = NULL WHERE id = ?",
-            (job_id,),
+            "UPDATE jobs SET cover_letter_path = ?, cover_letter_generated_at = ? WHERE id = ?",
+            (cover_letter_path, generated_at or _now(), job_id),
         )
+
+
+def clear_resume(job_id, path=DB_PATH):
+    """Forget a job's resume. The cover letter is left alone."""
+    with connect(path) as conn:
+        conn.execute("UPDATE jobs SET resume_path = NULL, resume_generated_at = NULL WHERE id = ?",
+                     (job_id,))
+
+
+def clear_cover_letter(job_id, path=DB_PATH):
+    with connect(path) as conn:
+        conn.execute("UPDATE jobs SET cover_letter_path = NULL, cover_letter_generated_at = NULL "
+                     "WHERE id = ?", (job_id,))
 
 
 def export_csv(out_path, path=DB_PATH):

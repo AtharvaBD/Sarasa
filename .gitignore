@@ -234,3 +234,6 @@ systemdata/
 website/package-lock.json
 /output_resume/
 /corrected_resume/
+/corrected_cover_letter/
+*.zip
+/scraper/companies.json

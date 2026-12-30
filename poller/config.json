@@ -102,5 +102,10 @@
     "min_chars": 400,
     "max_job_chars": 4000
   },
-  "applier": {"model": "qwen2.5:7b-instruct"}
+  "applier": {
+    "model": "qwen2.5:7b-instruct"
+  },
+  "cover_letter_writer": {
+    "model": "qwen3:8b"
+  }
 }

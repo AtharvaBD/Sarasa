@@ -9,13 +9,16 @@ const ROOT = path.resolve(__dirname, "..");
 const DATA = path.join(ROOT, "data");
 const RESUMES = path.join(DATA, "resumes");
 const OUTPUT = path.join(ROOT, "output_resume");
+const COVERS = path.join(DATA, "cover_letters");
+const COVER_OUTPUT = path.join(ROOT, "output_cover_letter");
+const PDF_FOLDERS = { resume_writer: "corrected_resume", cover_letter_writer: "corrected_cover_letter" };
 const ADDLINK = path.join(__dirname, "addlink.py");
 const PYTHON = process.env.PYTHON || "python";
 const PORT = process.env.PORT || 3000;
-const NEEDED = { email_classifier: 120, job_extractor: 100, link_resolver: 60, resume_writer: 30 }; // train + test minimums
+const NEEDED = { email_classifier: 120, job_extractor: 100, link_resolver: 60, resume_writer: 40, cover_letter_writer: 40 }; // train + test minimums
 const ALLOWED_ORIGINS = new Set([`http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`]);
 const safe = (id) => String(id).replace(/[^\w.-]/g, "_");
-const running = new Map(); // job id (or "_all") -> { state, message }
+const running = new Map(); // job id, "_all", "cover:<id>" or "cover:_all" -> { state, message }
 
 const lines = (file) => { try { return fs.readFileSync(file, "utf8").split("\n").filter(Boolean); } catch { return []; } };
 
@@ -55,24 +58,26 @@ async function getJobs() {
   return cache.jobs;
 }
 
-// ---------- resume generation ----------
-function launch(key, args) {
+// ---------- resume and cover letter generation ----------
+function launch(key, args, src = "resume", module = "resumegenerator.generator") {
   running.set(key, { state: "running" });
-  log("resume", `started: ${args.join(" ")}`);
+  log(src, `started: ${args.join(" ")}`);
   let err = "";
-  const p = spawn(PYTHON, ["-m", "resumegenerator.generator", ...args], { cwd: ROOT, env: { ...process.env, PYTHONUNBUFFERED: "1" } });
+  const p = spawn(PYTHON, ["-m", module, ...args], { cwd: ROOT, env: { ...process.env, PYTHONUNBUFFERED: "1" } });
   p.stderr.on("data", (d) => (err += d));
-  pipeLines("resume", p.stdout);
-  pipeLines("resume", p.stderr);
-  p.on("error", (e) => { running.set(key, { state: "error", message: e.message }); log("resume", `error: ${e.message}`); });
+  pipeLines(src, p.stdout);
+  pipeLines(src, p.stderr);
+  p.on("error", (e) => { running.set(key, { state: "error", message: e.message }); log(src, `error: ${e.message}`); });
   p.on("close", (code) => {
-    if (code === 0) { running.delete(key); log("resume", "finished"); }
+    cache.at = 0;
+    if (code === 0) { running.delete(key); log(src, "finished"); }
     else {
       running.set(key, { state: "error", message: err.trim().split("\n").slice(-2).join(" ") || `exit code ${code}` });
-      log("resume", `failed (exit ${code})`);
+      log(src, `failed (exit ${code})`);
     }
   });
 }
+const launchCover = (key, args) => launch(key, args, "cover", "coverlettergenerator.generator");
 
 // ---------- background tasks: poller, scraper, training ----------
 const tasks = new Map(); // name -> { state, label, cmd, startedAt, endedAt, stopping, proc }
@@ -133,9 +138,12 @@ app.get("/api/jobs", async (req, res) => {
     const jobs = (await getJobs()).map((j) => {
       const r = running.get(safe(j.id));
       const done = fs.existsSync(path.join(RESUMES, safe(j.id) + ".json"));
-      return { ...j, resume: r ? r.state : done ? "done" : "none", resume_error: r && r.message };
+      const c = running.get("cover:" + safe(j.id));
+      const made = fs.existsSync(path.join(COVERS, safe(j.id) + ".json"));
+      return { ...j, resume: r ? r.state : done ? "done" : "none", resume_error: r && r.message,
+               cover: c ? c.state : made ? "done" : "none", cover_error: c && c.message };
     });
-    res.json({ jobs, batch: running.get("_all") || null });
+    res.json({ jobs, batch: running.get("_all") || null, coverBatch: running.get("cover:_all") || null });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -196,12 +204,16 @@ app.post("/api/tasks/:name/stop", (req, res) => {
 
 app.get("/api/training", (req, res) => {
   const roles = Object.entries(NEEDED).map(([role, needed]) => {
-    const dir = path.join(DATA, "training", role);
+    const dir = path.join(DATA, "training", role), folder = PDF_FOLDERS[role];
+    const ids = new Set(lines(path.join(dir, "labels.jsonl")).map((l) => { try { return JSON.parse(l).id; } catch { return null; } }));
+    ids.delete(null);                              // half-written lines
+    let pdfs = 0;
+    if (folder) try { pdfs = fs.readdirSync(path.join(ROOT, folder)).filter((n) => n.endsWith(".pdf")).length; } catch {}
     return {
-      role, needed,
-      labels: lines(path.join(dir, "labels.jsonl")).length,
+      role, needed, folder, pdfs,
+      labels: ids.size,
       runs: lines(path.join(dir, "runs.jsonl")).length,
-      label_cmd: `python -m llm.trainers.${role}.live`,
+      label_cmd: `python -m llm.trainers.${role}.${folder ? "pdf_labels" : "live"}`,
     };
   });
   res.json({ roles });
@@ -214,12 +226,11 @@ app.get("/api/resume/:id", (req, res) => {
 });
 
 app.get("/api/pdf/:id", (req, res) => {          // ?cover=1 for the cover letter
+  const dir = req.query.cover ? COVER_OUTPUT : OUTPUT;
   const prefix = safe(req.params.id) + "_";
-  const isCover = (n) => n.endsWith("_cover_letter.pdf");
-  const found = fs.existsSync(OUTPUT) && fs.readdirSync(OUTPUT).find((n) =>
-    n.startsWith(prefix) && n.endsWith(".pdf") && isCover(n) === Boolean(req.query.cover));
+  const found = fs.existsSync(dir) && fs.readdirSync(dir).find((n) => n.startsWith(prefix) && n.endsWith(".pdf"));
   if (!found) return res.status(404).json({ error: "No PDF yet" });
-  res.sendFile(path.join(OUTPUT, found));
+  res.sendFile(path.join(dir, found));
 });
 
 app.post("/api/generate/:id", (req, res) => {
@@ -251,7 +262,7 @@ app.post("/api/resume/:id/delete", async (req, res) => {
     rm(path.join(RESUMES, id + ".md"));
     if (fs.existsSync(OUTPUT))
       for (const n of fs.readdirSync(OUTPUT))
-        if (n.startsWith(id + "_") && n.endsWith(".pdf")) rm(path.join(OUTPUT, n));   // resume + cover letter
+        if (n.startsWith(id + "_") && n.endsWith(".pdf")) rm(path.join(OUTPUT, n));   // resume only
     running.delete(id);                            // also clears an old "Failed" state
     cache.at = 0;
     log("resume", `deleted resume for job ${id} (${removed.length} file(s))`);
@@ -259,6 +270,45 @@ app.post("/api/resume/:id/delete", async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ---------- cover letters ----------
+app.get("/api/cover/:id", (req, res) => {
+  const file = path.join(COVERS, safe(req.params.id) + ".json");
+  if (!fs.existsSync(file)) return res.status(404).json({ error: "No cover letter yet" });
+  res.type("json").send(fs.readFileSync(file, "utf8"));
+});
+
+app.post("/api/generate-cover/:id", (req, res) => {
+  const key = "cover:" + safe(req.params.id);
+  if (running.get(key)?.state === "running") return res.status(409).json({ error: "Already running" });
+  launchCover(key, ["--job", String(req.params.id)]);
+  res.status(202).json({ started: key });
+});
+
+app.post("/api/generate-cover-all", (req, res) => {
+  if (running.get("cover:_all")?.state === "running") return res.status(409).json({ error: "Already running" });
+  launchCover("cover:_all", ["--auto"]);
+  res.status(202).json({ started: "all" });
+});
+
+app.post("/api/cover/:id/delete", async (req, res) => {
+  const id = req.params.id;
+  if (!/^\d+$/.test(id)) return res.status(400).json({ error: "Bad job id" });
+  if (running.get("cover:" + id)?.state === "running" || running.get("cover:_all")?.state === "running")
+    return res.status(409).json({ error: "A cover letter is being written. Wait for it to finish." });
+  try {                                            // db first: if this fails, nothing is deleted
+    await python(["-c", "import sys; from poller import jobdb; jobdb.clear_cover_letter(int(sys.argv[1]))", id]);
+    const removed = [];
+    const rm = (f) => { try { fs.unlinkSync(f); removed.push(path.basename(f)); } catch {} };
+    rm(path.join(COVERS, id + ".json"));
+    if (fs.existsSync(COVER_OUTPUT))
+      for (const n of fs.readdirSync(COVER_OUTPUT))
+        if (n.startsWith(id + "_") && n.endsWith(".pdf")) rm(path.join(COVER_OUTPUT, n));
+    running.delete("cover:" + id);
+    cache.at = 0;
+    log("cover", `deleted cover letter for job ${id} (${removed.length} file(s))`);
+    res.json({ ok: true, removed });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 
 // Add one job by link: the Python side fetches the page, asks the model if it is a job, and saves it.
 app.post("/api/add-link", async (req, res) => {
